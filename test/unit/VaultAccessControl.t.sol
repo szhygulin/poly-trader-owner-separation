@@ -176,4 +176,116 @@ contract VaultAccessControlTest is Test {
         assertEq(vault.owner(), newOwner, "ownership did not move to the pending owner on accept");
         assertEq(vault.pendingOwner(), address(0), "pending owner was not cleared after accept");
     }
+
+    // --- ACCS-06 / WTHD-03: no generic call surface, no trading-key path ---
+
+    /// @notice ACCS-06 / WTHD-03 — the vault exposes NO generic/arbitrary
+    ///         external call. Foundry has no ABI-introspection cheatcode, so
+    ///         this test pairs a runtime assertion (no call-forwarding
+    ///         fallback) with the inline enumeration checklist below.
+    ///
+    /// @dev    EXTERNAL-MUTATOR ENUMERATION — THE EXTENSIBLE WTHD-03 GUARD.
+    ///         Every external/public state-mutating selector the vault exposes,
+    ///         and the gate on each. EVERY later phase that adds an entrypoint
+    ///         MUST update this list and `test_NoTradingKeyEntrypoint`.
+    ///
+    ///         | Selector                    | Gate              | Generic? |
+    ///         |-----------------------------|-------------------|----------|
+    ///         | setTradingKey(address)      | onlyOwner         | no       |
+    ///         | revokeTradingKey()          | onlyOwner         | no       |
+    ///         | pause()                     | onlyOwner         | no       |
+    ///         | unpause()                   | onlyOwner         | no       |
+    ///         | withdrawERC20(...)          | onlyOwner         | no       |
+    ///         | withdrawERC1155(...)        | onlyOwner         | no       |
+    ///         | transferOwnership(address)  | onlyOwner         | no       |
+    ///         | acceptOwnership()           | pendingOwner-gated| no       |
+    ///         | onERC1155Received(...)      | receiver-hook     | no       |
+    ///         | onERC1155BatchReceived(...) | receiver-hook     | no       |
+    ///
+    ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
+    ///         delegatecall, no `approve`, no `setApprovalForAll`) and NONE is
+    ///         `onlyTradingKey` — Phase 1 ships zero trading-key entrypoints.
+    ///         There is no such function to call, so the absence of those
+    ///         selectors is structural, not merely untested (Task-1 coverage
+    ///         confirms every admin selector is owner-gated).
+    ///
+    ///         `grep -c 'onlyTradingKey' src/PolymarketVault.sol` returns 1 —
+    ///         the modifier is DEFINED but applied to no function this phase.
+    function test_NoGenericCallSurface() public {
+        // Fund the vault so a successful generic call would have assets to move.
+        usdc.mint(address(vault), ERC20_AMOUNT);
+
+        // A raw low-level call carrying an unknown selector. With no
+        // call-forwarding `fallback()`/`receive()`, the EVM has no function to
+        // dispatch to and the call fails — `success == false`. A vault with a
+        // generic-call escape hatch would instead forward and could succeed.
+        bytes memory unknownPayload = abi.encodeWithSelector(
+            bytes4(keccak256("execute(address,bytes)")),
+            address(usdc),
+            abi.encodeWithSignature("transfer(address,uint256)", attacker, ERC20_AMOUNT)
+        );
+        (bool success,) = address(vault).call(unknownPayload);
+        assertFalse(success, "vault dispatched an unknown selector - a call-forwarding fallback exists");
+
+        // A bare unknown selector with a random payload — same expectation.
+        (bool bareSuccess,) = address(vault).call(abi.encodePacked(bytes4(0xdeadbeef), bytes32(uint256(1))));
+        assertFalse(bareSuccess, "vault accepted an arbitrary unknown selector");
+
+        // The funds never moved — no generic path drained the vault.
+        assertEq(usdc.balanceOf(address(vault)), ERC20_AMOUNT, "an unknown-selector call moved assets out of the vault");
+        assertEq(usdc.balanceOf(attacker), 0, "an unknown-selector call leaked assets to the attacker");
+    }
+
+    /// @notice WTHD-03 — the trading key has ZERO callable path to move assets
+    ///         or change admin state. Pranking as the trading key against every
+    ///         external mutator that exists, each reverts: the admin functions
+    ///         revert `OwnableUnauthorizedAccount` (the trading key is not the
+    ///         owner). Phase 1 ships no `onlyTradingKey` entrypoint at all.
+    /// @dev    Phase 3+ adds `onlyTradingKey` trading entrypoints. Each new
+    ///         entrypoint MUST be added here with an assertion that it cannot
+    ///         reach an external recipient — the trading key may shuffle value
+    ///         between USDC and whitelisted outcome tokens INSIDE the vault and
+    ///         nothing else.
+    function test_NoTradingKeyEntrypoint() public {
+        usdc.mint(address(vault), ERC20_AMOUNT);
+        ctf.mint(address(vault), CTF_ID, CTF_AMOUNT);
+
+        bytes memory notOwner = abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, tradingKey);
+
+        // Asset-moving functions — the trading key cannot withdraw either type.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.withdrawERC20(usdc, attacker, ERC20_AMOUNT);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.withdrawERC1155(ctf, CTF_ID, attacker, CTF_AMOUNT);
+
+        // Admin functions — the trading key cannot change any admin state.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setTradingKey(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.revokeTradingKey();
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.pause();
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.unpause();
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.transferOwnership(attacker);
+
+        // The vault still holds every asset — no trading-key call moved value.
+        assertEq(usdc.balanceOf(address(vault)), ERC20_AMOUNT, "a trading-key call moved ERC-20 out of the vault");
+        assertEq(
+            ctf.balanceOf(address(vault), CTF_ID), CTF_AMOUNT, "a trading-key call moved ERC-1155 out of the vault"
+        );
+    }
 }
