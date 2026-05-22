@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-22T21:47:14.796Z"
+status: verifying
+last_updated: "2026-05-22T21:51:20.666Z"
 last_activity: 2026-05-22
 progress:
   total_phases: 7
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 8
-  completed_plans: 7
-  percent: 29
+  completed_plans: 8
+  percent: 43
 ---
 
 # Project State
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 
 Phase: 03 (On-Chain CTF Actions) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-22
 
-Progress: [█████████░] 88%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [█████████░] 88%
 | Phase 02 P02 | 1 min | 2 tasks | 3 files |
 | Phase 03 P01 | 4 min | 2 tasks | 2 files |
 | Phase 03 P02 | 3min | 3 tasks | 2 files |
+| Phase 03 P03 | 4min | 2 tasks tasks | 3 files files |
 
 ## Accumulated Context
 
@@ -76,6 +77,7 @@ Recent decisions affecting current work:
 - [Phase 02]: Phase 02 plan 01: market whitelist on PolymarketVault — conditionId-keyed Market record + tokenId->conditionId reverse index (mirrors Polymarket Registry mixin); delete-based presence over explicit active bool.
 - [Phase 02]: Phase 02: WHTL-03 scope split — Phase 2 ships only the whitelist query surface (impossible for trading key to influence, safe default false); consuming trading-path enforcement is Phase 3 (CTF) and Phase 4 (CLOB).
 - [Phase 03]: Phase 03 plan 02: trading-key CTF entrypoints — split/merge onlyTradingKey+nonReentrant, redeem dual-caller (trading key OR owner) with trading-key-only pause; collateral->CTF allowance self-managed by owner-only setters, no trading-key approve path.
+- [Phase ?]: Phase 03 plan 03: extended the WTHD-03 enumeration guard + test_NoTradingKeyEntrypoint with the five Phase 3 mutators (split/merge/redeem entrypoints proven recipient-free via a real round trip), and added the CtfValueConservation invariant — total economic value conserved exactly across 256x64 fuzzed trading-key split/merge sequences.
 
 ### Pending Todos
 
@@ -102,6 +104,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22T21:46:21.042Z
+Last session: 2026-05-22T21:50:59.481Z
 Stopped at: Completed 02-01-PLAN.md
 Resume file: None

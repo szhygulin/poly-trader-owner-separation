@@ -25,7 +25,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control** - Immutable vault custodies USDC + ERC-1155, owner-only withdrawal, trading-key role with rotation/revoke/pause (completed 2026-05-22)
 - [x] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets (completed 2026-05-22)
-- [ ] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault
+- [x] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault (completed 2026-05-22)
 - [ ] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker; orders validated live against whitelist and fee cap at settlement
 - [ ] **Phase 5: Loss Guardrails** - Price band, per-epoch net-USDC cap, and realized-loss circuit breaker bound economic loss with auto-pause
 - [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
@@ -77,7 +77,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 3 plans
 - [x] 03-01-PLAN.md — Wave 0 infrastructure: the project IConditionalTokens interface and the offline MockConditionalTokens
 - [x] 03-02-PLAN.md — Extend PolymarketVault with owner-only CTF/collateral setters (scoped allowance) and the split/merge/redeem trading-key entrypoints + CTFA unit suite
-- [ ] 03-03-PLAN.md — Extend the WTHD-03 enumeration guard for the five CTF mutators + the split/merge value-conservation invariant
+- [x] 03-03-PLAN.md — Extend the WTHD-03 enumeration guard for the five CTF mutators + the split/merge value-conservation invariant
 
 ### Phase 4: EIP-1271 CLOB Order Validation
 **Goal**: The vault acts as a POLY_1271 maker on the Polymarket CTF Exchange — it validates each CLOB order's hash, trading-key authorization, market whitelist, and fee cap live at settlement, and can cancel its open orders.
@@ -136,7 +136,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 |-------|----------------|--------|-----------|
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
-| 3. On-Chain CTF Actions | 2/3 | In Progress|  |
+| 3. On-Chain CTF Actions | 3/3 | Complete   | 2026-05-22 |
 | 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
 | 5. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
