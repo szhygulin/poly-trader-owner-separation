@@ -390,10 +390,15 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         by the trading key OR the owner.
     /// @dev    NOT `onlyTradingKey` — that modifier hard-rejects the owner, and
     ///         redemption must also be an owner fund-recovery action (CTFA-03).
-    ///         The dual-caller gate is inline. `paused` blocks the trading-key
-    ///         path ONLY; an owner-initiated redeem succeeds while paused,
-    ///         consistent with the Phase 1 decision that pause never locks the
-    ///         owner out of fund recovery — redeem IS a recovery action.
+    ///         The dual-caller gate is inline. Both the `paused` gate and the
+    ///         whitelist gate constrain the TRADING-KEY path ONLY; an
+    ///         owner-initiated redeem is unconstrained by either, consistent
+    ///         with the Phase 1 decision that pause never locks the owner out of
+    ///         fund recovery — redeem IS a recovery action. The whitelist
+    ///         constrains the trading key, not the owner: if the owner
+    ///         `removeMarket`s a market the vault still holds resolved positions
+    ///         in, the owner must still be able to redeem them for collateral
+    ///         without first re-whitelisting (IN-01).
     ///         `nonReentrant` guards the CTF's collateral transfer back into the
     ///         vault. Redeem takes no `amount`: the CTF burns the vault's ENTIRE
     ///         balance of each index set and credits the resolved payout.
@@ -403,8 +408,12 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @param  conditionId The CTF condition id of the whitelisted market.
     function redeemPositions(bytes32 conditionId) external nonReentrant {
         if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
-        if (paused && msg.sender == tradingKey) revert TradingPaused();
-        if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        // The pause and whitelist gates bind the trading-key path only — owner
+        // fund recovery must always succeed regardless of pause or whitelist.
+        if (msg.sender == tradingKey) {
+            if (paused) revert TradingPaused();
+            if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        }
         conditionalTokens.redeemPositions(collateral, bytes32(0), conditionId, _binaryPartition());
         emit PositionsRedeemed(conditionId);
     }

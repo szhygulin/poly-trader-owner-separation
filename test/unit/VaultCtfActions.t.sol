@@ -407,4 +407,44 @@ contract VaultCtfActionsTest is Test {
             usdc.balanceOf(address(vault)), usdcBefore + AMOUNT, "owner redeem-while-paused did not credit the payout"
         );
     }
+
+    /// @notice CTFA-03 (IN-01) — the whitelist gate on `redeemPositions` binds
+    ///         the trading-key path only. After the owner `removeMarket`s a
+    ///         market the vault still holds resolved positions in, the owner can
+    ///         still redeem those positions for collateral — fund recovery must
+    ///         always succeed and is not blocked by de-whitelisting. The
+    ///         trading-key path stays whitelist-gated for the same market.
+    function test_Redeem_OwnerMayRedeemDeWhitelistedMarket() public {
+        // Split to give the vault resolved positions in CONDITION.
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+        uint256[] memory numerators = new uint256[](2);
+        numerators[0] = 1;
+        numerators[1] = 0;
+        ctf.resolve(CONDITION, numerators, 1);
+
+        // Owner de-whitelists the market while the vault still holds positions.
+        vm.prank(owner);
+        vault.removeMarket(CONDITION);
+        assertFalse(vault.isConditionWhitelisted(CONDITION), "market should be de-whitelisted");
+
+        // Trading-key redeem of the de-whitelisted market is still rejected —
+        // the whitelist gate binds the trading key.
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
+        vault.redeemPositions(CONDITION);
+
+        // Owner redeem of the same de-whitelisted-but-resolved market succeeds —
+        // owner fund recovery is unconstrained by the whitelist (IN-01).
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+        vm.prank(owner);
+        vault.redeemPositions(CONDITION);
+        assertEq(
+            usdc.balanceOf(address(vault)),
+            usdcBefore + AMOUNT,
+            "owner redeem of de-whitelisted resolved market did not credit the payout"
+        );
+        assertEq(ctf.balanceOf(address(vault), yesPositionId), 0, "YES positions not burned on owner redeem");
+        assertEq(ctf.balanceOf(address(vault), noPositionId), 0, "NO positions not burned on owner redeem");
+    }
 }
