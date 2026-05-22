@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-22T20:39:52.007Z"
-last_activity: 2026-05-22 -- Phase 1 planning complete
+last_updated: "2026-05-22T20:44:14.015Z"
+last_activity: 2026-05-22
 progress:
   total_phases: 7
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 1 — Vault Skeleton — Custody, Withdrawal, Access Control
+**Current focus:** Phase 01 — Vault Skeleton — Custody, Withdrawal, Access Control
 
 ## Current Position
 
-Phase: 1 of 7 (Vault Skeleton — Custody, Withdrawal, Access Control)
-Plan: 0 of TBD in current phase
+Phase: 01 (Vault Skeleton — Custody, Withdrawal, Access Control) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-05-22 -- Phase 1 planning complete
+Last activity: 2026-05-22
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
@@ -51,6 +51,7 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: —
 
 *Updated after each plan completion*
+| Phase 01 P01 | 14 | 3 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -61,6 +62,8 @@ Recent decisions affecting current work:
 
 - [Roadmap]: Adopted the research-suggested 7-phase Vertical-MVP structure — security-first ordering (guarantee → whitelist → CTF → CLOB → guardrails → factory → audit prep).
 - [Roadmap]: REQUIREMENTS.md header states "27 v1 requirements" but the itemized list contains 33 (CUST 3, WTHD 3, ACCS 6, WHTL 3, CLOB 6, CTFA 3, GRD 4, DEPL 2, QUAL 3). All 33 are mapped; the header count is corrected in the traceability section.
+- [Phase ?]: Phase 1: custom bool paused flag instead of OZ Pausable — pause gates only onlyTradingKey, so owner withdrawal succeeds during an incident.
+- [Phase ?]: Phase 1: withdrawERC1155 is generic over IERC1155 token (no hardcoded CTF address) — the CTF address is not pinned until Phase 6 / DEPL-02.
 
 ### Pending Todos
 
@@ -87,6 +90,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22
+Last session: 2026-05-22T20:43:53.758Z
 Stopped at: ROADMAP.md and STATE.md created; REQUIREMENTS.md traceability populated
 Resume file: None

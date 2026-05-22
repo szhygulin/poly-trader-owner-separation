@@ -9,24 +9,24 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### Custody
 
-- [ ] **CUST-01**: The vault contract holds USDC and Polymarket outcome tokens (ERC-1155 CTF positions)
-- [ ] **CUST-02**: The vault accepts incoming ERC-1155 outcome-token transfers (implements the receiver hooks)
-- [ ] **CUST-03**: USDC and outcome tokens can be deposited into a vault by transferring them to its address
+- [x] **CUST-01**: The vault contract holds USDC and Polymarket outcome tokens (ERC-1155 CTF positions)
+- [x] **CUST-02**: The vault accepts incoming ERC-1155 outcome-token transfers (implements the receiver hooks)
+- [x] **CUST-03**: USDC and outcome tokens can be deposited into a vault by transferring them to its address
 
 ### Withdrawal
 
-- [ ] **WTHD-01**: Only the withdrawal key (owner) can transfer USDC out of the vault to an external address
-- [ ] **WTHD-02**: Only the withdrawal key can transfer outcome tokens out of the vault to an external address
-- [ ] **WTHD-03**: No trading-key-callable function moves any asset to an address outside the vault
+- [x] **WTHD-01**: Only the withdrawal key (owner) can transfer USDC out of the vault to an external address
+- [x] **WTHD-02**: Only the withdrawal key can transfer outcome tokens out of the vault to an external address
+- [x] **WTHD-03**: No trading-key-callable function moves any asset to an address outside the vault
 
 ### Access Control
 
-- [ ] **ACCS-01**: The vault separates a withdrawal-key (owner) role from a trading-key role
-- [ ] **ACCS-02**: The owner can rotate the trading key to a new address at any time
-- [ ] **ACCS-03**: The owner can revoke the trading key (disable all trading) at any time
-- [ ] **ACCS-04**: The owner can emergency-pause all trading-key actions instantly
-- [ ] **ACCS-05**: Ownership transfer is two-step (owner proposes, new owner accepts)
-- [ ] **ACCS-06**: The trading key acts only through narrow typed entrypoints — the vault exposes no generic/arbitrary external call
+- [x] **ACCS-01**: The vault separates a withdrawal-key (owner) role from a trading-key role
+- [x] **ACCS-02**: The owner can rotate the trading key to a new address at any time
+- [x] **ACCS-03**: The owner can revoke the trading key (disable all trading) at any time
+- [x] **ACCS-04**: The owner can emergency-pause all trading-key actions instantly
+- [x] **ACCS-05**: Ownership transfer is two-step (owner proposes, new owner accepts)
+- [x] **ACCS-06**: The trading key acts only through narrow typed entrypoints — the vault exposes no generic/arbitrary external call
 
 ### Market Whitelist
 
@@ -99,18 +99,18 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| CUST-01 | Phase 1 | Pending |
-| CUST-02 | Phase 1 | Pending |
-| CUST-03 | Phase 1 | Pending |
-| WTHD-01 | Phase 1 | Pending |
-| WTHD-02 | Phase 1 | Pending |
-| WTHD-03 | Phase 1 | Pending |
-| ACCS-01 | Phase 1 | Pending |
-| ACCS-02 | Phase 1 | Pending |
-| ACCS-03 | Phase 1 | Pending |
-| ACCS-04 | Phase 1 | Pending |
-| ACCS-05 | Phase 1 | Pending |
-| ACCS-06 | Phase 1 | Pending |
+| CUST-01 | Phase 1 | Complete |
+| CUST-02 | Phase 1 | Complete |
+| CUST-03 | Phase 1 | Complete |
+| WTHD-01 | Phase 1 | Complete |
+| WTHD-02 | Phase 1 | Complete |
+| WTHD-03 | Phase 1 | Complete |
+| ACCS-01 | Phase 1 | Complete |
+| ACCS-02 | Phase 1 | Complete |
+| ACCS-03 | Phase 1 | Complete |
+| ACCS-04 | Phase 1 | Complete |
+| ACCS-05 | Phase 1 | Complete |
+| ACCS-06 | Phase 1 | Complete |
 | WHTL-01 | Phase 2 | Pending |
 | WHTL-02 | Phase 2 | Pending |
 | WHTL-03 | Phase 2 | Pending |

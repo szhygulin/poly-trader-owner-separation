@@ -45,7 +45,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. The owner can rotate the trading key, revoke it, and emergency-pause all trading-key actions; a test confirms paused trading-key calls revert while owner withdrawal still succeeds.
   5. Ownership transfer is two-step; a test confirms a proposed owner gains control only after calling `acceptOwnership()`.
 **Plans**: 3 plans
-- [ ] 01-01-PLAN.md — Build the PolymarketVault contract, test mocks, deploy script, and deposit-to-withdrawal smoke test (walking skeleton)
+- [x] 01-01-PLAN.md — Build the PolymarketVault contract, test mocks, deploy script, and deposit-to-withdrawal smoke test (walking skeleton)
 - [ ] 01-02-PLAN.md — Custody (CUST-01/02/03) and owner-withdrawal (WTHD-01/02) unit tests
 - [ ] 01-03-PLAN.md — Access-control unit tests (ACCS-01..06, WTHD-03) and the custody invariant suite
 
@@ -129,7 +129,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Vault Skeleton — Custody, Withdrawal, Access Control | 0/3 | Planned | - |
+| 1. Vault Skeleton — Custody, Withdrawal, Access Control | 1/3 | In Progress|  |
 | 2. Market Whitelist | 0/TBD | Not started | - |
 | 3. On-Chain CTF Actions | 0/TBD | Not started | - |
 | 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
