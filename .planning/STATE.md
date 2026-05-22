@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-22T21:41:33.426Z"
+last_updated: "2026-05-22T21:47:14.796Z"
 last_activity: 2026-05-22
 progress:
   total_phases: 7
   completed_phases: 2
   total_plans: 8
-  completed_plans: 6
+  completed_plans: 7
   percent: 29
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 ## Current Position
 
 Phase: 03 (On-Chain CTF Actions) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-05-22
 
-Progress: [████████░░] 75%
+Progress: [█████████░] 88%
 
 ## Performance Metrics
 
@@ -58,6 +58,7 @@ Progress: [████████░░] 75%
 | Phase 02 P01 | 8 min | 2 tasks | 2 files |
 | Phase 02 P02 | 1 min | 2 tasks | 3 files |
 | Phase 03 P01 | 4 min | 2 tasks | 2 files |
+| Phase 03 P02 | 3min | 3 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -74,6 +75,7 @@ Recent decisions affecting current work:
 - [Phase ?]: Phase 01 plan 03: access-control unit suite + custody invariant (handler-based, 256x64) - no non-owner sequence drains the vault; no-generic-call test is a runtime no-fallback assertion plus an inline extensible WTHD-03 enumeration guard.
 - [Phase 02]: Phase 02 plan 01: market whitelist on PolymarketVault — conditionId-keyed Market record + tokenId->conditionId reverse index (mirrors Polymarket Registry mixin); delete-based presence over explicit active bool.
 - [Phase 02]: Phase 02: WHTL-03 scope split — Phase 2 ships only the whitelist query surface (impossible for trading key to influence, safe default false); consuming trading-path enforcement is Phase 3 (CTF) and Phase 4 (CLOB).
+- [Phase 03]: Phase 03 plan 02: trading-key CTF entrypoints — split/merge onlyTradingKey+nonReentrant, redeem dual-caller (trading key OR owner) with trading-key-only pause; collateral->CTF allowance self-managed by owner-only setters, no trading-key approve path.
 
 ### Pending Todos
 
@@ -100,6 +102,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22T21:41:24.430Z
+Last session: 2026-05-22T21:46:21.042Z
 Stopped at: Completed 02-01-PLAN.md
 Resume file: None
