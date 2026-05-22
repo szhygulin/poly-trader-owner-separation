@@ -8,6 +8,7 @@ import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.s
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
+import { IConditionalTokens } from "./interfaces/IConditionalTokens.sol";
 
 /// @title PolymarketVault
 /// @notice Immutable custody vault that holds USDC (ERC-20) and Polymarket
@@ -35,6 +36,20 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         blocked. Owner withdrawal is deliberately NOT gated by this flag —
     ///         the owner must be able to recover funds during an incident.
     bool public paused;
+
+    /// @notice The Gnosis Conditional Tokens Framework (CTF) the vault splits /
+    ///         merges / redeems through. Owner-settable only — the trading key
+    ///         can NEVER change it. `address(0)` means the integration is not
+    ///         yet configured; the CTF entrypoints have no usable target until
+    ///         the owner sets it.
+    IConditionalTokens public conditionalTokens;
+
+    /// @notice The USDC collateral token the CTF splits into / merges from.
+    ///         Owner-settable only — the trading key can NEVER change it. The
+    ///         vault grants this token a max allowance scoped to exactly the
+    ///         configured CTF (and to no other address) so `splitPosition` can
+    ///         pull collateral; the trading key has no allowance-granting path.
+    IERC20 public collateral;
 
     /// @notice A whitelisted Polymarket binary market: a CTF `conditionId`
     ///         (the mapping key) paired with its two complementary ERC-1155
@@ -96,6 +111,10 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     event MarketWhitelisted(bytes32 indexed conditionId, uint256 yesTokenId, uint256 noTokenId);
     /// @notice Emitted when the owner removes a market from the whitelist.
     event MarketRemoved(bytes32 indexed conditionId);
+    /// @notice Emitted when the owner sets or changes the Conditional Tokens address.
+    event ConditionalTokensSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner sets or changes the USDC collateral address.
+    event CollateralSet(address indexed previous, address indexed current);
 
     /// @notice Restricts a call to the active trading key while the vault is not paused.
     /// @dev    INTENTIONALLY UNUSED in Phase 1 — the gate is defined now so the
@@ -241,6 +260,58 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         delete tokenToCondition[m.noTokenId];
         delete markets[conditionId];
         emit MarketRemoved(conditionId);
+    }
+
+    /// @notice Sets or changes the Conditional Tokens Framework address the
+    ///         vault splits / merges / redeems through (owner only).
+    /// @dev    Owner-only configuration: NOT `paused`-gated and carries no
+    ///         `nonReentrant` — owner config is never pause-gated and the only
+    ///         external call is the trusted collateral token's `approve`, the
+    ///         same precedent as `setTradingKey` / `addMarket`. The trading key
+    ///         has no callable path here — the structural T-03-T7 block.
+    ///
+    ///         Allowance management: on reconfiguration the OLD CTF's USDC
+    ///         allowance is zeroed FIRST (`forceApprove(oldCtf, 0)`) so no stale
+    ///         max allowance is left to a decommissioned CTF; only then is the
+    ///         new CTF approved. Both `forceApprove` calls are guarded on
+    ///         collateral being set — a `forceApprove` against `address(0)`
+    ///         collateral would revert, so the allowance grant is deferred until
+    ///         both integration addresses are configured.
+    /// @param  newCtf The new Conditional Tokens address. May be `address(0)`,
+    ///                 which clears the integration (and zeroes the old CTF's
+    ///                 allowance).
+    function setConditionalTokens(address newCtf) external onlyOwner {
+        address oldCtf = address(conditionalTokens);
+        if (oldCtf != address(0) && address(collateral) != address(0)) {
+            collateral.forceApprove(oldCtf, 0);
+        }
+        conditionalTokens = IConditionalTokens(newCtf);
+        if (newCtf != address(0) && address(collateral) != address(0)) {
+            collateral.forceApprove(newCtf, type(uint256).max);
+        }
+        emit ConditionalTokensSet(oldCtf, newCtf);
+    }
+
+    /// @notice Sets or changes the USDC collateral token the CTF splits into and
+    ///         merges from (owner only).
+    /// @dev    Owner-only configuration — NOT `paused`-gated, NO `nonReentrant`,
+    ///         same precedent as `setConditionalTokens`. The trading key has no
+    ///         callable path here.
+    ///
+    ///         The new collateral has no allowance to the CTF yet, so when a CTF
+    ///         is already configured the new collateral is max-approved to it.
+    ///         The grant is guarded on the CTF being set — a `forceApprove` to
+    ///         an `address(0)` spender would revert, so it is deferred until
+    ///         both integration addresses are configured.
+    /// @param  newCollateral The new collateral token address. May be
+    ///                        `address(0)`, which clears the integration.
+    function setCollateral(address newCollateral) external onlyOwner {
+        address oldCollateral = address(collateral);
+        collateral = IERC20(newCollateral);
+        if (newCollateral != address(0) && address(conditionalTokens) != address(0)) {
+            IERC20(newCollateral).forceApprove(address(conditionalTokens), type(uint256).max);
+        }
+        emit CollateralSet(oldCollateral, newCollateral);
     }
 
     /// @notice Returns whether a CTF `conditionId` is on the tradeable whitelist.
