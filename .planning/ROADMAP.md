@@ -23,7 +23,7 @@ invariant tests, fork integration coverage, NatSpec, and a threat-model document
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control** - Immutable vault custodies USDC + ERC-1155, owner-only withdrawal, trading-key role with rotation/revoke/pause
+- [x] **Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control** - Immutable vault custodies USDC + ERC-1155, owner-only withdrawal, trading-key role with rotation/revoke/pause (completed 2026-05-22)
 - [ ] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets
 - [ ] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault
 - [ ] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker; orders validated live against whitelist and fee cap at settlement
@@ -47,7 +47,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 3 plans
 - [x] 01-01-PLAN.md — Build the PolymarketVault contract, test mocks, deploy script, and deposit-to-withdrawal smoke test (walking skeleton)
 - [x] 01-02-PLAN.md — Custody (CUST-01/02/03) and owner-withdrawal (WTHD-01/02) unit tests
-- [ ] 01-03-PLAN.md — Access-control unit tests (ACCS-01..06, WTHD-03) and the custody invariant suite
+- [x] 01-03-PLAN.md — Access-control unit tests (ACCS-01..06, WTHD-03) and the custody invariant suite
 
 ### Phase 2: Market Whitelist
 **Goal**: The owner controls exactly which markets are tradeable — every market the trading key can touch must be explicitly whitelisted by the owner first.
@@ -129,7 +129,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Vault Skeleton — Custody, Withdrawal, Access Control | 2/3 | In Progress|  |
+| 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete   | 2026-05-22 |
 | 2. Market Whitelist | 0/TBD | Not started | - |
 | 3. On-Chain CTF Actions | 0/TBD | Not started | - |
 | 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |

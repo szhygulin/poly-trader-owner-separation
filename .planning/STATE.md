@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-22T20:47:00.996Z"
+status: verifying
+last_updated: "2026-05-22T20:50:48.062Z"
 last_activity: 2026-05-22
 progress:
   total_phases: 7
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 3
-  completed_plans: 2
-  percent: 0
+  completed_plans: 3
+  percent: 14
 ---
 
 # Project State
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 
 Phase: 01 (Vault Skeleton — Custody, Withdrawal, Access Control) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-05-22
 
-Progress: [███████░░░] 67%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
@@ -53,6 +53,7 @@ Progress: [███████░░░] 67%
 *Updated after each plan completion*
 | Phase 01 P01 | 14 | 3 tasks | 5 files |
 | Phase 01 P02 | 4 min | 2 tasks | 1 files |
+| Phase 01 P03 | 2 | 3 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -66,6 +67,7 @@ Recent decisions affecting current work:
 - [Phase ?]: Phase 1: custom bool paused flag instead of OZ Pausable — pause gates only onlyTradingKey, so owner withdrawal succeeds during an incident.
 - [Phase ?]: Phase 1: withdrawERC1155 is generic over IERC1155 token (no hardcoded CTF address) — the CTF address is not pinned until Phase 6 / DEPL-02.
 - [Phase 01]: Phase 1 plan 02: custody + withdrawal unit tests (VaultCustody.t.sol) — both tasks landed in one shared test file and one test(01-02) commit; all task-level acceptance criteria verified independently.
+- [Phase ?]: Phase 01 plan 03: access-control unit suite + custody invariant (handler-based, 256x64) - no non-owner sequence drains the vault; no-generic-call test is a runtime no-fallback assertion plus an inline extensible WTHD-03 enumeration guard.
 
 ### Pending Todos
 
@@ -92,6 +94,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22T20:46:41.216Z
+Last session: 2026-05-22T20:50:42.666Z
 Stopped at: ROADMAP.md and STATE.md created; REQUIREMENTS.md traceability populated
 Resume file: None
