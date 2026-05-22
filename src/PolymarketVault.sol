@@ -59,10 +59,17 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         access-control scaffold is complete; later phases (CTF, CLOB,
     ///         guardrails) attach real trading entrypoints to it. Applying it to
     ///         any function in this phase would be a requirement violation.
+    ///
+    ///         The revoked-state check is FIRST so it is reachable: if it ran
+    ///         after the `msg.sender != tradingKey` check, a revoked role
+    ///         (`tradingKey == address(0)`) could only reach `TradingKeyRevoked`
+    ///         when `msg.sender == address(0)`, which no EVM transaction can
+    ///         produce. Ordering it first makes a revoked-key caller surface the
+    ///         purpose-built `TradingKeyRevoked` error and fails cheaper.
     // solhint-disable-next-line no-unused-vars
     modifier onlyTradingKey() {
-        if (msg.sender != tradingKey) revert NotTradingKey();
         if (tradingKey == address(0)) revert TradingKeyRevoked();
+        if (msg.sender != tradingKey) revert NotTradingKey();
         if (paused) revert TradingPaused();
         _;
     }
