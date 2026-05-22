@@ -99,13 +99,46 @@ Which phases cover which requirements. Populated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| (populated by roadmap) | — | Pending |
+| CUST-01 | Phase 1 | Pending |
+| CUST-02 | Phase 1 | Pending |
+| CUST-03 | Phase 1 | Pending |
+| WTHD-01 | Phase 1 | Pending |
+| WTHD-02 | Phase 1 | Pending |
+| WTHD-03 | Phase 1 | Pending |
+| ACCS-01 | Phase 1 | Pending |
+| ACCS-02 | Phase 1 | Pending |
+| ACCS-03 | Phase 1 | Pending |
+| ACCS-04 | Phase 1 | Pending |
+| ACCS-05 | Phase 1 | Pending |
+| ACCS-06 | Phase 1 | Pending |
+| WHTL-01 | Phase 2 | Pending |
+| WHTL-02 | Phase 2 | Pending |
+| WHTL-03 | Phase 2 | Pending |
+| CTFA-01 | Phase 3 | Pending |
+| CTFA-02 | Phase 3 | Pending |
+| CTFA-03 | Phase 3 | Pending |
+| CLOB-01 | Phase 4 | Pending |
+| CLOB-02 | Phase 4 | Pending |
+| CLOB-04 | Phase 4 | Pending |
+| CLOB-05 | Phase 4 | Pending |
+| CLOB-06 | Phase 4 | Pending |
+| CLOB-03 | Phase 5 | Pending |
+| GRD-01 | Phase 5 | Pending |
+| GRD-02 | Phase 5 | Pending |
+| GRD-03 | Phase 5 | Pending |
+| GRD-04 | Phase 5 | Pending |
+| DEPL-01 | Phase 6 | Pending |
+| DEPL-02 | Phase 6 | Pending |
+| QUAL-01 | Phase 7 | Pending |
+| QUAL-02 | Phase 7 | Pending |
+| QUAL-03 | Phase 7 | Pending |
 
 **Coverage:**
-- v1 requirements: 27 total
-- Mapped to phases: 0 (pending roadmap)
-- Unmapped: 27 ⚠️
+- v1 requirements: 33 total (the itemized list contains 33; the earlier "27" header count was inaccurate — categories sum to CUST 3 + WTHD 3 + ACCS 6 + WHTL 3 + CLOB 6 + CTFA 3 + GRD 4 + DEPL 2 + QUAL 3 = 33)
+- Mapped to phases: 33 ✓
+- Unmapped: 0 ✓
+- Duplicates: 0 ✓
 
 ---
 *Requirements defined: 2026-05-22*
-*Last updated: 2026-05-22 after initial definition*
+*Last updated: 2026-05-22 after roadmap creation*

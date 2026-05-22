@@ -1,0 +1,135 @@
+# Roadmap: Polymarket Owner-Trader Vault
+
+## Overview
+
+This roadmap builds a custom, immutable Solidity vault on Polygon that structurally
+separates a fund owner (withdrawal key) from a delegated Polymarket trader (trading
+key). It is sequenced security-first: the "trading key cannot withdraw" guarantee
+exists and is tested before any trading capability is added (Phase 1). The market
+whitelist — the primary defense against attacker-created markets — lands before any
+trading-key action that touches a market (Phase 2). On-chain CTF actions exercise the
+approval and ERC-1155 hook infrastructure (Phase 3) that the EIP-1271 CLOB validation
+path depends on (Phase 4). Loss guardrails wrap the trading paths once the hook
+architecture exists (Phase 5). The factory makes vaults isolated and reproducible
+(Phase 6). The final phase prepares the codebase for external security review with
+invariant tests, fork integration coverage, NatSpec, and a threat-model document
+(Phase 7). Every phase ships a working, independently testable increment.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control** - Immutable vault custodies USDC + ERC-1155, owner-only withdrawal, trading-key role with rotation/revoke/pause
+- [ ] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets
+- [ ] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault
+- [ ] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker; orders validated live against whitelist and fee cap at settlement
+- [ ] **Phase 5: Loss Guardrails** - Price band, per-epoch net-USDC cap, and realized-loss circuit breaker bound economic loss with auto-pause
+- [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
+- [ ] **Phase 7: Security-Review Preparation** - Invariant tests, fork integration coverage, NatSpec, and threat-model documentation ready for external audit
+
+## Phase Details
+
+### Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control
+**Goal**: The structural guarantee exists and is proven — the vault custodies assets, only the owner can withdraw, and the trading-key role can be rotated, revoked, and paused, with no trading-key path to move assets out.
+**Mode:** mvp
+**Depends on**: Nothing (first phase)
+**Requirements**: CUST-01, CUST-02, CUST-03, WTHD-01, WTHD-02, WTHD-03, ACCS-01, ACCS-02, ACCS-03, ACCS-04, ACCS-05, ACCS-06
+**Success Criteria** (what must be TRUE):
+  1. The deployed vault holds USDC and accepts incoming ERC-1155 outcome-token transfers (receiver hooks return the correct selectors); a unit test confirms deposits land in the vault balance.
+  2. Only the withdrawal key (owner) can transfer USDC or outcome tokens out of the vault; a test asserts a withdrawal call from any non-owner address reverts.
+  3. No trading-key-callable function moves any asset to an address outside the vault; a test enumerates every trading-key entrypoint and asserts none can reach an external recipient.
+  4. The owner can rotate the trading key, revoke it, and emergency-pause all trading-key actions; a test confirms paused trading-key calls revert while owner withdrawal still succeeds.
+  5. Ownership transfer is two-step; a test confirms a proposed owner gains control only after calling `acceptOwnership()`.
+**Plans**: TBD
+
+### Phase 2: Market Whitelist
+**Goal**: The owner controls exactly which markets are tradeable — every market the trading key can touch must be explicitly whitelisted by the owner first.
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: WHTL-01, WHTL-02, WHTL-03
+**Success Criteria** (what must be TRUE):
+  1. The owner can add a market by `conditionId` and its outcome token IDs to the tradeable whitelist; a test confirms the market is queryable as whitelisted afterward.
+  2. The owner can remove a market from the whitelist; a test confirms it is no longer queryable as whitelisted.
+  3. The whitelist exposes a query helper that any trading-key path can call to reject markets not on the list; a test confirms a non-whitelisted `conditionId` returns false.
+  4. The de-whitelist + cancel flow is documented (open orders on a removed market must be cancelled), recording the requirement that Phase 4/5 enforce.
+**Plans**: TBD
+
+### Phase 3: On-Chain CTF Actions
+**Goal**: The trading key can convert collateral and outcome tokens through the Conditional Tokens Framework — split, merge, redeem — for whitelisted markets only, with all value remaining inside the vault.
+**Mode:** mvp
+**Depends on**: Phase 2
+**Requirements**: CTFA-01, CTFA-02, CTFA-03
+**Success Criteria** (what must be TRUE):
+  1. The trading key can split USDC into a complete set of outcome tokens for a whitelisted market; a test confirms the vault's USDC decreases and outcome-token balances increase by the expected amounts.
+  2. The trading key can merge a complete set of outcome tokens back into USDC; a test confirms the inverse balance change.
+  3. The trading key (or owner) can redeem resolved positions for USDC; a test confirms redeemed value lands in the vault.
+  4. A `splitPosition` or `mergePositions` call referencing a non-whitelisted `conditionId` reverts; a unit test asserts the trading key cannot bypass the whitelist via the CTF path.
+  5. The vault holds the necessary USDC and ERC-1155 approvals to the CTF contract; an integration test confirms `isApprovedForAll` and allowance are set after construction.
+**Plans**: TBD
+
+### Phase 4: EIP-1271 CLOB Order Validation
+**Goal**: The vault acts as a POLY_1271 maker on the Polymarket CTF Exchange — it validates each CLOB order's hash, trading-key authorization, market whitelist, and fee cap live at settlement, and can cancel its open orders.
+**Mode:** mvp
+**Depends on**: Phase 3
+**Requirements**: CLOB-01, CLOB-02, CLOB-04, CLOB-05, CLOB-06
+**Success Criteria** (what must be TRUE):
+  1. `OrderHashLib.hashOrder(order)` produces a hash identical to the live Exchange's `hashOrder(order)`; a Polygon-fork test asserts `assertEq` against the real Exchange.
+  2. `isValidSignature(hash, blob)` is staticcall-safe (no state writes) and returns the EIP-1271 magic value `0x1626ba7e` for a valid order; a fork test calls it via staticcall and asserts no revert.
+  3. An order whose decoded contents reference a non-whitelisted market, exceed the fee cap, or carry an invalid trading-key ECDSA signature causes `isValidSignature` to return `bytes4(0)`; unit tests cover each rejection path.
+  4. The vault can cancel its open orders and increment its Exchange nonce with the vault as the Exchange `msg.sender`; a fork test confirms `cancelOrder` emits the Exchange's `OrderCancelled` event.
+  5. The V2 CLOB API non-standard signature blob probe is performed and its result documented; the architecture branch (live validation vs. pre-registration fallback) is resolved before Phase 5 begins.
+**Plans**: TBD
+
+### Phase 5: Loss Guardrails
+**Goal**: Economic loss from in-whitelist collusion is bounded — every CLOB order is checked against a price band, a per-epoch net-USDC-deployed cap, and a realized-loss circuit breaker that auto-pauses trading.
+**Mode:** mvp
+**Depends on**: Phase 4
+**Requirements**: CLOB-03, GRD-01, GRD-02, GRD-03, GRD-04
+**Success Criteria** (what must be TRUE):
+  1. Each CLOB order's implied price (maker/taker amount ratio) is validated against the configured price band inside `isValidSignature`; a test confirms an out-of-band order returns `bytes4(0)`.
+  2. The vault enforces a per-epoch cap on net USDC deployed into trades, with the counter updated via ERC-1155 receiver hooks; a test confirms orders are blocked once the epoch cap is reached.
+  3. The vault tracks cumulative realized USDC loss and auto-pauses trading when it exceeds the owner-set threshold; a test simulating accumulated loss confirms `isValidSignature` returns `bytes4(0)` and all new orders are blocked.
+  4. The owner can configure the price band, fee cap, per-epoch net-USDC cap, and realized-loss threshold, and can reset the circuit breaker to unpause after review; tests confirm each configuration and the reset flow.
+**Plans**: TBD
+
+### Phase 6: Factory & Deployment
+**Goal**: An owner can deploy their own isolated vault through a minimal factory, with all Polymarket integration addresses owner-configurable so the vault survives Exchange redeployment.
+**Mode:** mvp
+**Depends on**: Phase 5
+**Requirements**: DEPL-01, DEPL-02
+**Success Criteria** (what must be TRUE):
+  1. The `VaultFactory` deploys one isolated `PolymarketVault` per owner via CREATE2; a test confirms two deployments produce independent contracts with no shared state.
+  2. The deployed vault's owner can configure the CTF Exchange, Conditional Tokens, and USDC collateral addresses; a test confirms reconfiguration updates approvals to the new contracts.
+  3. Deployment scripts (`DeployFactory.s.sol`, `DeployVault.s.sol`) execute the full construction path against a Polygon fork without reverting.
+**Plans**: TBD
+
+### Phase 7: Security-Review Preparation
+**Goal**: The codebase is ready to hand to an external auditor — invariant tests hold, fork integration exercises the real CLOB settlement flow, every public function has NatSpec, and the threat model is documented.
+**Mode:** mvp
+**Depends on**: Phase 6
+**Requirements**: QUAL-01, QUAL-02, QUAL-03
+**Success Criteria** (what must be TRUE):
+  1. Unit tests cover access control, order validation, and every guardrail; `forge test` passes with no failures.
+  2. Fork-based integration tests exercise real Polymarket contracts on a Polygon fork, including a full `matchOrders` settlement against a real POLY_1271 vault.
+  3. An invariant test suite holds across fuzzed sequences (vault balance invariants, guardrail monotonicity) with no counterexamples found.
+  4. Every public/external function carries NatSpec, `THREAT_MODEL.md` documents T1–T9 with mitigations and the bounded-collusion residual risk, and a static-analysis run (slither) has all findings triaged.
+**Plans**: TBD
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Vault Skeleton — Custody, Withdrawal, Access Control | 0/TBD | Not started | - |
+| 2. Market Whitelist | 0/TBD | Not started | - |
+| 3. On-Chain CTF Actions | 0/TBD | Not started | - |
+| 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
+| 5. Loss Guardrails | 0/TBD | Not started | - |
+| 6. Factory & Deployment | 0/TBD | Not started | - |
+| 7. Security-Review Preparation | 0/TBD | Not started | - |
