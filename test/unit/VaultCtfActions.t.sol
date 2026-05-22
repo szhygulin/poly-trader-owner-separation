@@ -213,6 +213,17 @@ contract VaultCtfActionsTest is Test {
         vault.splitPosition(CONDITION, 0);
     }
 
+    /// @notice CTFA-01 (WR-03) — `splitPosition` reverts the dedicated
+    ///         `InsufficientCollateral` error when `amount` exceeds the vault's
+    ///         USDC balance, rather than surfacing an opaque inner CTF revert —
+    ///         so off-chain tooling can cleanly classify the failure mode.
+    function test_Split_InsufficientCollateralReverts() public {
+        uint256 overBalance = usdc.balanceOf(address(vault)) + 1;
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.InsufficientCollateral.selector);
+        vault.splitPosition(CONDITION, overBalance);
+    }
+
     // --- CTFA-02: mergePositions ---
 
     /// @notice CTFA-02 — `mergePositions` is the exact inverse of

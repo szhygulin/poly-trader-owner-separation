@@ -104,6 +104,11 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         zero `amount` — a no-op that would only waste gas and emit a
     ///         meaningless event.
     error ZeroAmount();
+    /// @notice Thrown when `splitPosition` requests a split larger than the
+    ///         vault's collateral balance. A purpose-built vault error so the
+    ///         trading key and off-chain tooling can distinguish "insufficient
+    ///         vault balance" from an opaque inner CTF/allowance revert.
+    error InsufficientCollateral();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -344,12 +349,20 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         the scoped allowance granted by `setConditionalTokens` /
     ///         `setCollateral`. `parentCollectionId` is `bytes32(0)` — a
     ///         top-level binary market.
+    ///
+    ///         A balance pre-check reverts the dedicated `InsufficientCollateral`
+    ///         error when `amount` exceeds the vault's USDC balance, instead of
+    ///         surfacing an opaque inner CTF `transferFrom` revert — consistent
+    ///         with the contract's typed-error precedent so off-chain monitoring
+    ///         can cleanly classify the failure mode.
     /// @param  conditionId The CTF condition id of the whitelisted market.
     /// @param  amount      The amount of collateral to split; reverts `ZeroAmount`
-    ///                     on zero.
+    ///                     on zero and `InsufficientCollateral` when it exceeds
+    ///                     the vault's USDC balance.
     function splitPosition(bytes32 conditionId, uint256 amount) external onlyTradingKey nonReentrant {
         if (amount == 0) revert ZeroAmount();
         if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        if (amount > collateral.balanceOf(address(this))) revert InsufficientCollateral();
         conditionalTokens.splitPosition(collateral, bytes32(0), conditionId, _binaryPartition(), amount);
         emit PositionsSplit(conditionId, amount);
     }
