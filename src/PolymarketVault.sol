@@ -94,8 +94,16 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     error MarketAlreadyWhitelisted();
     /// @notice Thrown when an outcome token id is already mapped to another market.
     error TokenAlreadyMapped();
-    /// @notice Thrown when `removeMarket` targets a `conditionId` that is not whitelisted.
+    /// @notice Thrown when `removeMarket`, or a CTF entrypoint, targets a
+    ///         `conditionId` that is not whitelisted.
     error MarketNotWhitelisted();
+    /// @notice Thrown when `redeemPositions` is called by neither the trading
+    ///         key nor the owner.
+    error NotTradingKeyOrOwner();
+    /// @notice Thrown when `splitPosition` / `mergePositions` is called with a
+    ///         zero `amount` — a no-op that would only waste gas and emit a
+    ///         meaningless event.
+    error ZeroAmount();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -115,6 +123,15 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     event ConditionalTokensSet(address indexed previous, address indexed current);
     /// @notice Emitted when the owner sets or changes the USDC collateral address.
     event CollateralSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the trading key splits collateral into a complete
+    ///         binary outcome-token set.
+    event PositionsSplit(bytes32 indexed conditionId, uint256 amount);
+    /// @notice Emitted when the trading key merges a complete binary
+    ///         outcome-token set back into collateral.
+    event PositionsMerged(bytes32 indexed conditionId, uint256 amount);
+    /// @notice Emitted when the trading key or the owner redeems resolved
+    ///         outcome-token positions for collateral.
+    event PositionsRedeemed(bytes32 indexed conditionId);
 
     /// @notice Restricts a call to the active trading key while the vault is not paused.
     /// @dev    INTENTIONALLY UNUSED in Phase 1 — the gate is defined now so the
@@ -312,6 +329,86 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
             IERC20(newCollateral).forceApprove(address(conditionalTokens), type(uint256).max);
         }
         emit CollateralSet(oldCollateral, newCollateral);
+    }
+
+    /// @notice Splits `amount` of collateral into a complete set of binary
+    ///         outcome tokens (YES + NO) for the whitelisted market
+    ///         `conditionId` (trading key only).
+    /// @dev    `onlyTradingKey` enforces `tradingKey != address(0)`,
+    ///         `msg.sender == tradingKey`, and `!paused`; `nonReentrant` guards
+    ///         the ERC-1155 mint hook the CTF fires back into this vault.
+    ///         Checks-then-interactions: the whitelist read precedes the
+    ///         external CTF call. Value-preservation is structural — there is no
+    ///         recipient parameter; the CTF mints both outcome tokens to
+    ///         `msg.sender` (this vault). The CTF pulls `amount` collateral via
+    ///         the scoped allowance granted by `setConditionalTokens` /
+    ///         `setCollateral`. `parentCollectionId` is `bytes32(0)` — a
+    ///         top-level binary market.
+    /// @param  conditionId The CTF condition id of the whitelisted market.
+    /// @param  amount      The amount of collateral to split; reverts `ZeroAmount`
+    ///                     on zero.
+    function splitPosition(bytes32 conditionId, uint256 amount) external onlyTradingKey nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        conditionalTokens.splitPosition(collateral, bytes32(0), conditionId, _binaryPartition(), amount);
+        emit PositionsSplit(conditionId, amount);
+    }
+
+    /// @notice Merges `amount` of a complete binary outcome-token set (YES + NO)
+    ///         back into collateral for the whitelisted market `conditionId` —
+    ///         the exact inverse of `splitPosition` (trading key only).
+    /// @dev    Same gating as `splitPosition`. No allowance is consumed: the CTF
+    ///         burns the vault's own ERC-1155 balances and `transfer`s
+    ///         collateral back. Value-preservation is structural — no recipient
+    ///         parameter; the CTF returns collateral to `msg.sender` (this
+    ///         vault).
+    /// @param  conditionId The CTF condition id of the whitelisted market.
+    /// @param  amount      The amount of each outcome token to merge; reverts
+    ///                     `ZeroAmount` on zero.
+    function mergePositions(bytes32 conditionId, uint256 amount) external onlyTradingKey nonReentrant {
+        if (amount == 0) revert ZeroAmount();
+        if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        conditionalTokens.mergePositions(collateral, bytes32(0), conditionId, _binaryPartition(), amount);
+        emit PositionsMerged(conditionId, amount);
+    }
+
+    /// @notice Redeems the vault's resolved outcome-token positions for the
+    ///         whitelisted market `conditionId` back into collateral. Callable
+    ///         by the trading key OR the owner.
+    /// @dev    NOT `onlyTradingKey` — that modifier hard-rejects the owner, and
+    ///         redemption must also be an owner fund-recovery action (CTFA-03).
+    ///         The dual-caller gate is inline. `paused` blocks the trading-key
+    ///         path ONLY; an owner-initiated redeem succeeds while paused,
+    ///         consistent with the Phase 1 decision that pause never locks the
+    ///         owner out of fund recovery — redeem IS a recovery action.
+    ///         `nonReentrant` guards the CTF's collateral transfer back into the
+    ///         vault. Redeem takes no `amount`: the CTF burns the vault's ENTIRE
+    ///         balance of each index set and credits the resolved payout.
+    ///         Value-preservation is structural — no recipient parameter; the
+    ///         CTF credits collateral to `msg.sender` (this vault). The CTF
+    ///         itself reverts on an unresolved condition.
+    /// @param  conditionId The CTF condition id of the whitelisted market.
+    function redeemPositions(bytes32 conditionId) external nonReentrant {
+        if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
+        if (paused && msg.sender == tradingKey) revert TradingPaused();
+        if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
+        conditionalTokens.redeemPositions(collateral, bytes32(0), conditionId, _binaryPartition());
+        emit PositionsRedeemed(conditionId);
+    }
+
+    /// @notice Builds the binary partition / index-set array `[1, 2]`.
+    /// @dev    The two singleton index sets `0b01` (YES) and `0b10` (NO) that
+    ///         cover the two outcome slots of a binary market. A fixed-size
+    ///         literal `[1, 2]` is a `uint256[2] memory` and does not implicitly
+    ///         convert to the `uint256[] calldata` the CTF expects, so the
+    ///         dynamic array is built explicitly. Used by all three CTF
+    ///         entrypoints — the `partition` for split/merge and the `indexSets`
+    ///         for redeem are the same array for a binary market.
+    /// @return partition The `[1, 2]` index-set array.
+    function _binaryPartition() internal pure returns (uint256[] memory partition) {
+        partition = new uint256[](2);
+        partition[0] = 1;
+        partition[1] = 2;
     }
 
     /// @notice Returns whether a CTF `conditionId` is on the tradeable whitelist.

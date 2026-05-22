@@ -162,4 +162,238 @@ contract VaultCtfActionsTest is Test {
             ctf.balanceOf(address(vault), noPositionId), noBefore + AMOUNT, "vault NO balance did not rise by amount"
         );
     }
+
+    /// @notice CTFA-01 — `splitPosition` reverts `MarketNotWhitelisted` for a
+    ///         conditionId the owner never `addMarket`'d. The trading key cannot
+    ///         bypass the whitelist via the CTF path (threat T-03-T2).
+    function test_Split_NonWhitelistedReverts() public {
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
+        vault.splitPosition(UNLISTED, AMOUNT);
+    }
+
+    /// @notice CTFA-01 — `splitPosition` reverts for a non-trading-key caller:
+    ///         the owner reverts `NotTradingKey` (the owner is not the trader),
+    ///         and a generic attacker reverts `NotTradingKey`.
+    function test_Split_NonTradingKeyReverts() public {
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.NotTradingKey.selector);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        vm.prank(attacker);
+        vm.expectRevert(PolymarketVault.NotTradingKey.selector);
+        vault.splitPosition(CONDITION, AMOUNT);
+    }
+
+    /// @notice CTFA-01 — `splitPosition` reverts `TradingPaused` while the vault
+    ///         is emergency-paused.
+    function test_Split_PausedReverts() public {
+        vm.prank(owner);
+        vault.pause();
+
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.TradingPaused.selector);
+        vault.splitPosition(CONDITION, AMOUNT);
+    }
+
+    /// @notice CTFA-01 — `splitPosition` emits `PositionsSplit(conditionId,
+    ///         amount)`.
+    function test_Split_EmitsEvent() public {
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit PolymarketVault.PositionsSplit(CONDITION, AMOUNT);
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+    }
+
+    /// @notice CTFA-01 — `splitPosition` reverts `ZeroAmount` on a zero amount —
+    ///         a no-op that would only emit a meaningless event.
+    function test_Split_ZeroAmountReverts() public {
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.ZeroAmount.selector);
+        vault.splitPosition(CONDITION, 0);
+    }
+
+    // --- CTFA-02: mergePositions ---
+
+    /// @notice CTFA-02 — `mergePositions` is the exact inverse of
+    ///         `splitPosition`: a split followed by a merge of the same `amount`
+    ///         leaves every vault balance (USDC + both outcome tokens)
+    ///         unchanged.
+    function test_Merge_IsInverseOfSplit() public {
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+        uint256 yesBefore = ctf.balanceOf(address(vault), yesPositionId);
+        uint256 noBefore = ctf.balanceOf(address(vault), noPositionId);
+
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+        vm.prank(tradingKey);
+        vault.mergePositions(CONDITION, AMOUNT);
+
+        assertEq(usdc.balanceOf(address(vault)), usdcBefore, "vault USDC not restored after split+merge round-trip");
+        assertEq(
+            ctf.balanceOf(address(vault), yesPositionId), yesBefore, "vault YES balance not restored after round-trip"
+        );
+        assertEq(
+            ctf.balanceOf(address(vault), noPositionId), noBefore, "vault NO balance not restored after round-trip"
+        );
+    }
+
+    /// @notice CTFA-02 — `mergePositions` is gated identically to split: it
+    ///         reverts `MarketNotWhitelisted` for a non-whitelisted conditionId,
+    ///         `NotTradingKey` for the owner and for an attacker, and
+    ///         `TradingPaused` while paused.
+    function test_Merge_Gates() public {
+        // Non-whitelisted conditionId.
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
+        vault.mergePositions(UNLISTED, AMOUNT);
+
+        // Non-trading-key caller: owner.
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.NotTradingKey.selector);
+        vault.mergePositions(CONDITION, AMOUNT);
+
+        // Non-trading-key caller: attacker.
+        vm.prank(attacker);
+        vm.expectRevert(PolymarketVault.NotTradingKey.selector);
+        vault.mergePositions(CONDITION, AMOUNT);
+
+        // Paused.
+        vm.prank(owner);
+        vault.pause();
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.TradingPaused.selector);
+        vault.mergePositions(CONDITION, AMOUNT);
+    }
+
+    /// @notice CTFA-02 — `mergePositions` emits `PositionsMerged(conditionId,
+    ///         amount)`.
+    function test_Merge_EmitsEvent() public {
+        // The vault must hold a complete set to merge — split first.
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit PolymarketVault.PositionsMerged(CONDITION, AMOUNT);
+        vm.prank(tradingKey);
+        vault.mergePositions(CONDITION, AMOUNT);
+    }
+
+    // --- CTFA-03: redeemPositions ---
+
+    /// @notice CTFA-03 — `redeemPositions` of a resolved condition burns the
+    ///         vault's outcome-token positions and credits the resolved payout
+    ///         USDC back into the vault. With a winner-take-all `[1,0]` payout
+    ///         the redeemed USDC equals the YES-side balance and both sides
+    ///         burn.
+    function test_Redeem_ResolvedReturnsCollateral() public {
+        // Split to give the vault positions; this also funds the mock with USDC
+        // so the redeem payout has collateral to return.
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+
+        // Resolve winner-take-all in favour of the YES outcome slot.
+        uint256[] memory numerators = new uint256[](2);
+        numerators[0] = 1;
+        numerators[1] = 0;
+        ctf.resolve(CONDITION, numerators, 1);
+
+        vm.prank(tradingKey);
+        vault.redeemPositions(CONDITION);
+
+        assertEq(usdc.balanceOf(address(vault)), usdcBefore + AMOUNT, "vault USDC did not rise by the resolved payout");
+        assertEq(ctf.balanceOf(address(vault), yesPositionId), 0, "YES positions not burned on redeem");
+        assertEq(ctf.balanceOf(address(vault), noPositionId), 0, "NO positions not burned on redeem");
+    }
+
+    /// @notice CTFA-03 — `redeemPositions` is callable by the owner; the owner
+    ///         is not blocked by the trading-key-only gate.
+    function test_Redeem_OwnerMayCall() public {
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        uint256[] memory numerators = new uint256[](2);
+        numerators[0] = 1;
+        numerators[1] = 0;
+        ctf.resolve(CONDITION, numerators, 1);
+
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+        vm.prank(owner);
+        vault.redeemPositions(CONDITION);
+        assertEq(usdc.balanceOf(address(vault)), usdcBefore + AMOUNT, "owner redeem did not credit payout to the vault");
+    }
+
+    /// @notice CTFA-03 — `redeemPositions` is callable by the trading key and
+    ///         reverts `NotTradingKeyOrOwner` for a generic attacker.
+    function test_Redeem_CallerGate() public {
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        uint256[] memory numerators = new uint256[](2);
+        numerators[0] = 1;
+        numerators[1] = 0;
+        ctf.resolve(CONDITION, numerators, 1);
+
+        // Attacker is rejected.
+        vm.prank(attacker);
+        vm.expectRevert(PolymarketVault.NotTradingKeyOrOwner.selector);
+        vault.redeemPositions(CONDITION);
+
+        // Trading key succeeds.
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+        vm.prank(tradingKey);
+        vault.redeemPositions(CONDITION);
+        assertEq(usdc.balanceOf(address(vault)), usdcBefore + AMOUNT, "trading-key redeem did not credit the payout");
+    }
+
+    /// @notice CTFA-03 — `redeemPositions` of an unresolved condition reverts;
+    ///         the CTF itself rejects redemption before the oracle reports.
+    function test_Redeem_UnresolvedReverts() public {
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+
+        // CONDITION is never resolved — the mock mirrors the canonical Gnosis
+        // revert string.
+        vm.prank(tradingKey);
+        vm.expectRevert(bytes("result for condition not received yet"));
+        vault.redeemPositions(CONDITION);
+    }
+
+    /// @notice CTFA-03 — `redeemPositions` gating: reverts `MarketNotWhitelisted`
+    ///         for a non-whitelisted conditionId; the trading-key path reverts
+    ///         `TradingPaused` while paused; the OWNER path succeeds while
+    ///         paused (redeem is an owner fund-recovery action).
+    function test_Redeem_Gates() public {
+        // Non-whitelisted conditionId — rejected before the resolution check.
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
+        vault.redeemPositions(UNLISTED);
+
+        // Set the vault up with a resolved position.
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, AMOUNT);
+        uint256[] memory numerators = new uint256[](2);
+        numerators[0] = 1;
+        numerators[1] = 0;
+        ctf.resolve(CONDITION, numerators, 1);
+
+        // Pause the vault.
+        vm.prank(owner);
+        vault.pause();
+
+        // Trading-key redeem is paused-blocked.
+        vm.prank(tradingKey);
+        vm.expectRevert(PolymarketVault.TradingPaused.selector);
+        vault.redeemPositions(CONDITION);
+
+        // Owner redeem succeeds while paused — fund recovery is never blocked.
+        uint256 usdcBefore = usdc.balanceOf(address(vault));
+        vm.prank(owner);
+        vault.redeemPositions(CONDITION);
+        assertEq(
+            usdc.balanceOf(address(vault)), usdcBefore + AMOUNT, "owner redeem-while-paused did not credit the payout"
+        );
+    }
 }
