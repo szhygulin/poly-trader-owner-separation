@@ -9,17 +9,34 @@ import { MockERC1155 } from "../unit/mocks/MockERC1155.sol";
 import { VaultHandler } from "./handlers/VaultHandler.sol";
 
 /// @title VaultCustodyInvariant
-/// @notice Custody invariant suite for `PolymarketVault` — the structural
-///         guarantee that NO non-owner state-transition sequence can move
-///         assets out of the vault. The fuzzer drives only the bounded
-///         `VaultHandler` actor surface, whose every action is a non-owner
-///         action; the invariant asserts the live vault balance never drops
-///         below the handler-tracked deposited total.
-/// @dev    The invariant profile in `foundry.toml` sets `runs = 256`,
-///         `depth = 64`, `fail_on_revert = false`. This suite is the Phase 7
-///         invariant seed — later phases extend `VaultHandler` with
-///         trading-key actions and tighten the floor with owner-authorized
-///         withdrawal accounting.
+/// @notice Custody invariant suite for `PolymarketVault`. The fuzzer drives only
+///         the bounded `VaultHandler` actor surface, whose every action is a
+///         non-owner action; the single property asserted is that the live
+///         vault balance never drops below the handler-tracked deposited total
+///         — i.e. no fuzzed non-owner action sequence reduces the vault balance.
+/// @dev    SCOPE — what this Phase 1 seed proves, and what it does NOT.
+///
+///         PROVES: across `runs = 256` × `depth = 64` randomized non-owner
+///         action sequences, the vault balance floor (the full deposited total)
+///         is never breached. Deposits arrive both by direct mint and — for
+///         ERC-1155 — by real `safeTransferFrom` / `safeBatchTransferFrom`, so
+///         the inbound receiver hooks are on the fuzzed path (see `VaultHandler`).
+///
+///         DOES NOT PROVE (deferred to later phases):
+///         - The invariant profile sets `fail_on_revert = false` and each
+///           handler action is additionally `try/catch`-wrapped, so a reverting
+///           non-owner action cannot fail the run — only a balance drop can.
+///         - `trySetTradingKey` / `tryPause` run only as non-owners and are
+///           therefore guaranteed no-ops; they contribute no reachable state.
+///         - The owner-withdrawal path is never driven, so the floor is the
+///           static deposited total. Once later phases tighten the floor with
+///           owner-authorized withdrawal accounting, drop the redundant
+///           per-handler `try/catch` for a single `fail_on_revert` policy, or
+///           add ghost-variable assertions that a caught revert left state
+///           unchanged.
+///
+///         This suite is the Phase 7 invariant seed — later phases extend
+///         `VaultHandler` with trading-key actions and tighten the floor.
 contract VaultCustodyInvariant is StdInvariant, Test {
     PolymarketVault internal vault;
     MockERC20 internal usdc;
