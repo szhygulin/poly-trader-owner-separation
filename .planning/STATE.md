@@ -2,8 +2,8 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: verifying
-last_updated: "2026-05-22T21:51:20.666Z"
+status: ready_to_plan
+last_updated: 2026-05-22T22:02:05.764Z
 last_activity: 2026-05-22
 progress:
   total_phases: 7
@@ -11,6 +11,7 @@ progress:
   total_plans: 8
   completed_plans: 8
   percent: 43
+stopped_at: Phase 03 complete (3/3) — ready to discuss Phase 4
 ---
 
 # Project State
@@ -20,13 +21,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 03 — On-Chain CTF Actions
+**Current focus:** Phase 4 — eip 1271 clob order validation
 
 ## Current Position
 
-Phase: 03 (On-Chain CTF Actions) — EXECUTING
-Plan: 3 of 3
-Status: Phase complete — ready for verification
+Phase: 4
+Plan: Not started
+Status: Ready to plan
 Last activity: 2026-05-22
 
 Progress: [██████████] 100%
@@ -35,7 +36,7 @@ Progress: [██████████] 100%
 
 **Velocity:**
 
-- Total plans completed: 5
+- Total plans completed: 8
 - Average duration: — min
 - Total execution time: 0.0 hours
 
@@ -45,6 +46,7 @@ Progress: [██████████] 100%
 |-------|-------|-------|----------|
 | 01 | 3 | - | - |
 | 02 | 2 | - | - |
+| 03 | 3 | - | - |
 
 **Recent Trend:**
 
