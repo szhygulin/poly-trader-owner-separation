@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-22T21:12:41.259Z"
-last_activity: 2026-05-22 -- Phase 2 planning complete
+last_updated: "2026-05-22T21:15:45.463Z"
+last_activity: 2026-05-22
 progress:
   total_phases: 7
   completed_phases: 1
   total_plans: 5
-  completed_plans: 3
+  completed_plans: 4
   percent: 14
 ---
 
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 2 — market whitelist
+**Current focus:** Phase 02 — Market Whitelist
 
 ## Current Position
 
-Phase: 2
-Plan: Not started
+Phase: 02 (Market Whitelist) — EXECUTING
+Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-05-22 -- Phase 2 planning complete
+Last activity: 2026-05-22
 
-Progress: [██████████] 100%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████████] 100%
 | Phase 01 P01 | 14 | 3 tasks | 5 files |
 | Phase 01 P02 | 4 min | 2 tasks | 1 files |
 | Phase 01 P03 | 2 | 3 tasks | 3 files |
+| Phase 02 P01 | 8 min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -68,6 +69,8 @@ Recent decisions affecting current work:
 - [Phase ?]: Phase 1: withdrawERC1155 is generic over IERC1155 token (no hardcoded CTF address) — the CTF address is not pinned until Phase 6 / DEPL-02.
 - [Phase 01]: Phase 1 plan 02: custody + withdrawal unit tests (VaultCustody.t.sol) — both tasks landed in one shared test file and one test(01-02) commit; all task-level acceptance criteria verified independently.
 - [Phase ?]: Phase 01 plan 03: access-control unit suite + custody invariant (handler-based, 256x64) - no non-owner sequence drains the vault; no-generic-call test is a runtime no-fallback assertion plus an inline extensible WTHD-03 enumeration guard.
+- [Phase 02]: Phase 02 plan 01: market whitelist on PolymarketVault — conditionId-keyed Market record + tokenId->conditionId reverse index (mirrors Polymarket Registry mixin); delete-based presence over explicit active bool.
+- [Phase 02]: Phase 02: WHTL-03 scope split — Phase 2 ships only the whitelist query surface (impossible for trading key to influence, safe default false); consuming trading-path enforcement is Phase 3 (CTF) and Phase 4 (CLOB).
 
 ### Pending Todos
 
@@ -94,6 +97,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22T20:50:42.666Z
-Stopped at: ROADMAP.md and STATE.md created; REQUIREMENTS.md traceability populated
+Last session: 2026-05-22T21:15:23.192Z
+Stopped at: Completed 02-01-PLAN.md
 Resume file: None

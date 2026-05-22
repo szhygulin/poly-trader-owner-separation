@@ -60,7 +60,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. The whitelist exposes a query helper that any trading-key path can call to reject markets not on the list; a test confirms a non-whitelisted `conditionId` returns false.
   4. The de-whitelist + cancel flow is documented (open orders on a removed market must be cancelled), recording the requirement that Phase 4/5 enforce.
 **Plans**: 2 plans
-- [ ] 02-01-PLAN.md — Extend PolymarketVault with the owner-governed market whitelist (storage, addMarket/removeMarket, query helpers) + whitelist unit suite (TDD)
+- [x] 02-01-PLAN.md — Extend PolymarketVault with the owner-governed market whitelist (storage, addMarket/removeMarket, query helpers) + whitelist unit suite (TDD)
 - [ ] 02-02-PLAN.md — Extend the WTHD-03 enumeration guard for the whitelist selectors + handler-based whitelist invariant
 
 ### Phase 3: On-Chain CTF Actions
@@ -132,7 +132,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
-| 2. Market Whitelist | 0/2 | Not started | - |
+| 2. Market Whitelist | 1/2 | In Progress|  |
 | 3. On-Chain CTF Actions | 0/TBD | Not started | - |
 | 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
 | 5. Loss Guardrails | 0/TBD | Not started | - |

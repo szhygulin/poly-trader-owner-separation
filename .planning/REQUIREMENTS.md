@@ -30,9 +30,9 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### Market Whitelist
 
-- [ ] **WHTL-01**: The owner can add a market (conditionId and its outcome token IDs) to the tradeable whitelist
-- [ ] **WHTL-02**: The owner can remove a market from the whitelist
-- [ ] **WHTL-03**: Any trading-key action referencing a market not on the whitelist is rejected
+- [x] **WHTL-01**: The owner can add a market (conditionId and its outcome token IDs) to the tradeable whitelist
+- [x] **WHTL-02**: The owner can remove a market from the whitelist
+- [x] **WHTL-03**: Any trading-key action referencing a market not on the whitelist is rejected
 
 ### CLOB Trading
 
@@ -111,9 +111,9 @@ Which phases cover which requirements. Populated during roadmap creation.
 | ACCS-04 | Phase 1 | Complete |
 | ACCS-05 | Phase 1 | Complete |
 | ACCS-06 | Phase 1 | Complete |
-| WHTL-01 | Phase 2 | Pending |
-| WHTL-02 | Phase 2 | Pending |
-| WHTL-03 | Phase 2 | Pending |
+| WHTL-01 | Phase 2 | Complete |
+| WHTL-02 | Phase 2 | Complete |
+| WHTL-03 | Phase 2 | Complete |
 | CTFA-01 | Phase 3 | Pending |
 | CTFA-02 | Phase 3 | Pending |
 | CTFA-03 | Phase 3 | Pending |
