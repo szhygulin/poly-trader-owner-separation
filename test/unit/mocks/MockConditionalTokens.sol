@@ -27,6 +27,20 @@ contract MockConditionalTokens is ERC1155, IConditionalTokens {
         return uint256(keccak256(abi.encode(conditionId, indexSet)));
     }
 
+    /// @dev Outcome slot index of a singleton index set `1 << slot`. The real
+    ///      Gnosis CTF keys `payoutNumerators` by outcome slot, not by the
+    ///      caller's array position, so the mock must derive the slot from the
+    ///      index set bit to match real redemption math for any partition.
+    ///      Reverts if the index set is not a power of two — a non-singleton
+    ///      index set is unsupported by this binary-market mock.
+    function _slotOf(uint256 indexSet) internal pure returns (uint256 slot) {
+        require(indexSet != 0 && (indexSet & (indexSet - 1)) == 0, "index set not a singleton");
+        while (indexSet > 1) {
+            indexSet >>= 1;
+            ++slot;
+        }
+    }
+
     /// @inheritdoc IConditionalTokens
     function splitPosition(
         IERC20 collateralToken,
@@ -73,7 +87,11 @@ contract MockConditionalTokens is ERC1155, IConditionalTokens {
             uint256 pid = _positionId(conditionId, indexSets[i]);
             uint256 bal = balanceOf(msg.sender, pid);
             if (bal == 0) continue;
-            payout += bal * _payoutNumerators[conditionId][i] / den;
+            // Key the payout numerator by the outcome slot derived from the
+            // index set bit (`indexSets[i]` is `1 << slot`) — matching the real
+            // Gnosis CTF for any partition, not just an array-ordered `[1,2]`.
+            uint256 slot = _slotOf(indexSets[i]);
+            payout += bal * _payoutNumerators[conditionId][slot] / den;
             _burn(msg.sender, pid, bal);
         }
         if (payout > 0) collateralToken.transfer(msg.sender, payout);
