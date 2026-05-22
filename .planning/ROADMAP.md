@@ -75,7 +75,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. A `splitPosition` or `mergePositions` call referencing a non-whitelisted `conditionId` reverts; a unit test asserts the trading key cannot bypass the whitelist via the CTF path.
   5. The vault holds the necessary USDC and ERC-1155 approvals to the CTF contract; an integration test confirms `isApprovedForAll` and allowance are set after construction.
 **Plans**: 3 plans
-- [ ] 03-01-PLAN.md — Wave 0 infrastructure: the project IConditionalTokens interface and the offline MockConditionalTokens
+- [x] 03-01-PLAN.md — Wave 0 infrastructure: the project IConditionalTokens interface and the offline MockConditionalTokens
 - [ ] 03-02-PLAN.md — Extend PolymarketVault with owner-only CTF/collateral setters (scoped allowance) and the split/merge/redeem trading-key entrypoints + CTFA unit suite
 - [ ] 03-03-PLAN.md — Extend the WTHD-03 enumeration guard for the five CTF mutators + the split/merge value-conservation invariant
 
@@ -136,7 +136,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 |-------|----------------|--------|-----------|
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
-| 3. On-Chain CTF Actions | 0/3 | Planned     | - |
+| 3. On-Chain CTF Actions | 1/3 | In Progress|  |
 | 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
 | 5. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |

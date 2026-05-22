@@ -45,9 +45,9 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### On-Chain CTF Actions
 
-- [ ] **CTFA-01**: The trading key can split USDC into a complete set of outcome tokens for a whitelisted market
-- [ ] **CTFA-02**: The trading key can merge a complete set of outcome tokens back into USDC
-- [ ] **CTFA-03**: The trading key or owner can redeem resolved positions for USDC
+- [x] **CTFA-01**: The trading key can split USDC into a complete set of outcome tokens for a whitelisted market
+- [x] **CTFA-02**: The trading key can merge a complete set of outcome tokens back into USDC
+- [x] **CTFA-03**: The trading key or owner can redeem resolved positions for USDC
 
 ### Loss Guardrails
 
@@ -114,9 +114,9 @@ Which phases cover which requirements. Populated during roadmap creation.
 | WHTL-01 | Phase 2 | Complete |
 | WHTL-02 | Phase 2 | Complete |
 | WHTL-03 | Phase 2 | Complete |
-| CTFA-01 | Phase 3 | Pending |
-| CTFA-02 | Phase 3 | Pending |
-| CTFA-03 | Phase 3 | Pending |
+| CTFA-01 | Phase 3 | Complete |
+| CTFA-02 | Phase 3 | Complete |
+| CTFA-03 | Phase 3 | Complete |
 | CLOB-01 | Phase 4 | Pending |
 | CLOB-02 | Phase 4 | Pending |
 | CLOB-04 | Phase 4 | Pending |
