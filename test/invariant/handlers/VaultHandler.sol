@@ -20,9 +20,13 @@ import { MockERC1155 } from "../../unit/mocks/MockERC1155.sol";
 ///           `foundry.toml`, but the explicit guard keeps the intent clear);
 ///         - pranks as the chosen caller via `vm.prank`.
 ///
-///         The deposit helpers mint assets directly to the vault and accumulate
-///         a ghost total so the invariant has a known floor to compare the live
-///         vault balance against.
+///         The deposit helpers accumulate a ghost total so the invariant has a
+///         known floor to compare the live vault balance against. ERC-20 and the
+///         baseline ERC-1155 helper mint directly to the vault; two additional
+///         ERC-1155 helpers fund a non-owner actor and perform a real
+///         `safeTransferFrom` / `safeBatchTransferFrom` so the vault's
+///         `onERC1155Received` / `onERC1155BatchReceived` hooks are on the
+///         fuzzed path.
 ///
 ///         PHASE 7 SEED — keep this handler structure clean and documented.
 ///         Later phases extend it with trading-key actions; the non-owner
@@ -74,9 +78,46 @@ contract VaultHandler is Test {
     }
 
     /// @notice Mints `amount` of ERC-1155 id `CTF_ID` into the vault and tracks it.
+    /// @dev    Direct-mint deposit — fast, but it does NOT invoke the vault's
+    ///         `onERC1155Received` / `onERC1155BatchReceived` hooks. The two
+    ///         `*ViaTransfer` helpers below cover the receiver-hook path.
     function tryDepositERC1155(uint256 amount) external {
         amount = bound(amount, 0, 1e30);
         ctf.mint(address(vault), CTF_ID, amount);
+        ghost_totalDepositedERC1155 += amount;
+    }
+
+    /// @notice Funds a non-owner actor with id `CTF_ID` then performs a real
+    ///         `safeTransferFrom` into the vault, so the vault's inherited
+    ///         `onERC1155Received` hook is on the fuzzed path. A regression that
+    ///         makes the hook reject an inbound single transfer would surface
+    ///         here as a missing deposit (the ghost total advances only after a
+    ///         successful transfer).
+    function tryDepositERC1155ViaTransfer(address actorSeed, uint256 amount) external {
+        amount = bound(amount, 0, 1e30);
+        address actor = _nonOwnerCaller(actorSeed);
+        ctf.mint(actor, CTF_ID, amount);
+        vm.prank(actor);
+        ctf.safeTransferFrom(actor, address(vault), CTF_ID, amount, "");
+        ghost_totalDepositedERC1155 += amount;
+    }
+
+    /// @notice Funds a non-owner actor with id `CTF_ID` then performs a real
+    ///         `safeBatchTransferFrom` into the vault, exercising the vault's
+    ///         inherited `onERC1155BatchReceived` hook on the fuzzed path. The
+    ///         batch carries id `CTF_ID` so the deposited amount lands in the
+    ///         tracked ghost total — a regression that mis-accounts or rejects a
+    ///         batch deposit would break the invariant floor.
+    function tryDepositERC1155ViaBatchTransfer(address actorSeed, uint256 amount) external {
+        amount = bound(amount, 0, 1e30);
+        address actor = _nonOwnerCaller(actorSeed);
+        ctf.mint(actor, CTF_ID, amount);
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = CTF_ID;
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = amount;
+        vm.prank(actor);
+        ctf.safeBatchTransferFrom(actor, address(vault), ids, amounts, "");
         ghost_totalDepositedERC1155 += amount;
     }
 
