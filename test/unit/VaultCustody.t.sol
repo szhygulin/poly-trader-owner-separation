@@ -166,4 +166,32 @@ contract VaultCustodyTest is Test {
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, tradingKey));
         vault.withdrawERC1155(ctf, CTF_ID, recipient, CTF_AMOUNT);
     }
+
+    // --- WTHD-01/02: zero-recipient withdrawals are blocked at the vault ---
+
+    /// @notice WTHD-01/02 — both withdrawal entrypoints reject `address(0)` as
+    ///         the recipient with `ZeroRecipient`, rather than relying on the
+    ///         token to reject a zero-address transfer. The recipient is the
+    ///         highest-consequence withdrawal parameter; an owner typo must not
+    ///         be able to burn funds with no recovery path. Assets stay put.
+    function test_WithdrawToZeroRecipientReverts() public {
+        usdc.mint(address(vault), ERC20_AMOUNT);
+        ctf.mint(address(vault), CTF_ID, CTF_AMOUNT);
+
+        // ERC-20 withdrawal to address(0) is rejected by the vault guard.
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.ZeroRecipient.selector);
+        vault.withdrawERC20(usdc, address(0), ERC20_AMOUNT);
+
+        // ERC-1155 withdrawal to address(0) is rejected by the vault guard.
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.ZeroRecipient.selector);
+        vault.withdrawERC1155(ctf, CTF_ID, address(0), CTF_AMOUNT);
+
+        // Neither rejected call moved any asset out of the vault.
+        assertEq(usdc.balanceOf(address(vault)), ERC20_AMOUNT, "a zero-recipient call moved ERC-20 out of the vault");
+        assertEq(
+            ctf.balanceOf(address(vault), CTF_ID), CTF_AMOUNT, "a zero-recipient call moved ERC-1155 out of the vault"
+        );
+    }
 }

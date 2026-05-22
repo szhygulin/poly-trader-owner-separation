@@ -42,6 +42,10 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     error TradingKeyRevoked();
     /// @notice Thrown when a trading-key-gated call is made while the vault is paused.
     error TradingPaused();
+    /// @notice Thrown when a withdrawal names `address(0)` as the recipient —
+    ///         the recipient is the highest-consequence withdrawal parameter, so
+    ///         the vault rejects a zero address rather than relying on the token.
+    error ZeroRecipient();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -114,10 +118,13 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @notice Withdraws an ERC-20 token from the vault to an external address (owner only).
     /// @dev    Uses `SafeERC20.safeTransfer` to tolerate non-standard tokens such
     ///         as USDC. Not pause-gated — owner fund recovery must always succeed.
+    ///         Reverts `ZeroRecipient` on a zero `to` rather than trusting the
+    ///         token to reject it.
     /// @param  token  The ERC-20 token to withdraw.
     /// @param  to     The recipient of the withdrawn tokens.
     /// @param  amount The amount to withdraw.
     function withdrawERC20(IERC20 token, address to, uint256 amount) external onlyOwner nonReentrant {
+        if (to == address(0)) revert ZeroRecipient();
         token.safeTransfer(to, amount);
         emit ERC20Withdrawn(address(token), to, amount);
     }
@@ -125,11 +132,15 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @notice Withdraws an ERC-1155 token from the vault to an external address (owner only).
     /// @dev    `safeTransferFrom` invokes the recipient's `onERC1155Received`
     ///         hook — a reentrancy vector — hence `nonReentrant`. Not pause-gated.
+    ///         Reverts `ZeroRecipient` on a zero `to`: `IERC1155` zero-address
+    ///         behavior is token-dependent and a non-reverting token would burn
+    ///         the position with no recovery path.
     /// @param  token  The ERC-1155 token to withdraw.
     /// @param  id     The token id to withdraw.
     /// @param  to     The recipient of the withdrawn tokens.
     /// @param  amount The amount to withdraw.
     function withdrawERC1155(IERC1155 token, uint256 id, address to, uint256 amount) external onlyOwner nonReentrant {
+        if (to == address(0)) revert ZeroRecipient();
         token.safeTransferFrom(address(this), to, id, amount, "");
         emit ERC1155Withdrawn(address(token), to, id, amount);
     }
