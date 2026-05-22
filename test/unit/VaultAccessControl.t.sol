@@ -6,6 +6,7 @@ import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { PolymarketVault } from "../../src/PolymarketVault.sol";
 import { MockERC20 } from "./mocks/MockERC20.sol";
 import { MockERC1155 } from "./mocks/MockERC1155.sol";
+import { MockConditionalTokens } from "./mocks/MockConditionalTokens.sol";
 
 /// @title VaultAccessControlTest
 /// @notice Unit tests for the `PolymarketVault` two-role access-control model
@@ -32,6 +33,7 @@ contract VaultAccessControlTest is Test {
     PolymarketVault internal vault;
     MockERC20 internal usdc;
     MockERC1155 internal ctf;
+    MockConditionalTokens internal conditionalTokens;
 
     address internal owner = makeAddr("owner");
     address internal tradingKey = makeAddr("tradingKey");
@@ -44,10 +46,29 @@ contract VaultAccessControlTest is Test {
     uint256 internal constant CTF_ID = 42;
     uint256 internal constant CTF_AMOUNT = 7e18;
 
+    // A whitelisted binary market for the trading-key CTF round-trip in
+    // `test_NoTradingKeyEntrypoint` — all ids non-zero and pairwise distinct.
+    bytes32 internal constant CONDITION = bytes32(uint256(0xC0FFEE));
+    uint256 internal constant YES_ID = 9001;
+    uint256 internal constant NO_ID = 9002;
+
     function setUp() public {
         usdc = new MockERC20();
         ctf = new MockERC1155();
+        conditionalTokens = new MockConditionalTokens();
         vault = new PolymarketVault(owner, tradingKey);
+
+        // Configure the CTF integration so `test_NoTradingKeyEntrypoint` can
+        // exercise a real `splitPosition` / `mergePositions` round trip: the
+        // owner whitelists one binary market and sets the integration addresses
+        // (collateral first, then the CTF — `setConditionalTokens` grants the
+        // scoped allowance once both are set).
+        vm.prank(owner);
+        vault.addMarket(CONDITION, YES_ID, NO_ID);
+        vm.prank(owner);
+        vault.setCollateral(address(usdc));
+        vm.prank(owner);
+        vault.setConditionalTokens(address(conditionalTokens));
     }
 
     // --- ACCS-01: the owner and trading-key roles are distinct ---
@@ -201,6 +222,11 @@ contract VaultAccessControlTest is Test {
     ///         | acceptOwnership()                 | pendingOwner-gated| no       |
     ///         | addMarket(bytes32,uint256,uint256)| onlyOwner         | no       |
     ///         | removeMarket(bytes32)             | onlyOwner         | no       |
+    ///         | setConditionalTokens(address)     | onlyOwner         | no       |
+    ///         | setCollateral(address)            | onlyOwner         | no       |
+    ///         | splitPosition(bytes32,uint256)    | onlyTradingKey    | no       |
+    ///         | mergePositions(bytes32,uint256)   | onlyTradingKey    | no       |
+    ///         | redeemPositions(bytes32)          | tradingKey-or-owner| no      |
     ///         | onERC1155Received(...)            | receiver-hook     | no       |
     ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
     ///
@@ -208,15 +234,28 @@ contract VaultAccessControlTest is Test {
     ///         both are owner-gated (config admin, never trading-key-callable) —
     ///         the trading key has no path to influence the market whitelist (T2).
     ///
-    ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
-    ///         delegatecall, no `approve`, no `setApprovalForAll`) and NONE is
-    ///         `onlyTradingKey` — Phase 1 ships zero trading-key entrypoints.
-    ///         There is no such function to call, so the absence of those
-    ///         selectors is structural, not merely untested (Task-1 coverage
-    ///         confirms every admin selector is owner-gated).
+    ///         Phase 3 added the three CTF entrypoints — `splitPosition`,
+    ///         `mergePositions`, `redeemPositions` (the first `onlyTradingKey`
+    ///         consumers) — and the two owner-only integration-address setters
+    ///         `setConditionalTokens` / `setCollateral`. None is generic and
+    ///         none takes a recipient parameter: the CTF always mints / returns
+    ///         to `msg.sender` (the vault), so even the trading-key-callable
+    ///         entrypoints have no external-recipient path — value only ever
+    ///         transforms between USDC and outcome tokens INSIDE the vault.
     ///
-    ///         `grep -c 'onlyTradingKey' src/PolymarketVault.sol` returns 1 —
-    ///         the modifier is DEFINED but applied to no function this phase.
+    ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
+    ///         delegatecall, no `approve`, no `setApprovalForAll`). The three
+    ///         CTF entrypoints are the only trading-key-callable functions and
+    ///         each is whitelist-gated and recipient-free; every other selector
+    ///         is owner-gated. The absence of a generic-call selector is
+    ///         structural, not merely untested (Task-1 coverage confirms every
+    ///         admin selector is owner-gated; `test_NoTradingKeyEntrypoint`
+    ///         confirms the trading-key entrypoints move no value externally).
+    ///
+    ///         `grep -c 'onlyTradingKey' src/PolymarketVault.sol` returns 5 —
+    ///         the modifier definition, two NatSpec mentions, and its two
+    ///         applications (`splitPosition`, `mergePositions`). `redeemPositions`
+    ///         uses an inline trading-key-OR-owner gate, not the modifier.
     function test_NoGenericCallSurface() public {
         // Fund the vault so a successful generic call would have assets to move.
         usdc.mint(address(vault), ERC20_AMOUNT);
@@ -300,10 +339,107 @@ contract VaultAccessControlTest is Test {
         vm.expectRevert(notOwner);
         vault.removeMarket(bytes32(uint256(1)));
 
-        // The vault still holds every asset — no trading-key call moved value.
+        // Integration-address setters (Phase 3) — the trading key cannot change
+        // the CTF or collateral address. Both are `onlyOwner`: changing them is
+        // the threat-T-03-T7 allowance-hijack vector, so the trading key has no
+        // callable path here — each reverts `OwnableUnauthorizedAccount`.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setConditionalTokens(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setCollateral(attacker);
+
+        // The vault still holds every asset — no trading-key admin call moved
+        // value. (The CTF-entrypoint asset-movement property is asserted below.)
         assertEq(usdc.balanceOf(address(vault)), ERC20_AMOUNT, "a trading-key call moved ERC-20 out of the vault");
         assertEq(
             ctf.balanceOf(address(vault), CTF_ID), CTF_AMOUNT, "a trading-key call moved ERC-1155 out of the vault"
         );
+
+        // CTF entrypoints (Phase 3) — the trading key IS authorized to call
+        // `splitPosition` / `mergePositions` / `redeemPositions`, so a revert
+        // is NOT the property to prove here. The property is ASSET MOVEMENT:
+        // none of the three takes a recipient parameter, so even a successful
+        // trading-key call cannot name an external address — the CTF always
+        // mints / returns to `msg.sender` (the vault). The trading key may only
+        // shuffle value between USDC and whitelisted outcome tokens INSIDE the
+        // vault. Drive a real `splitPosition` + `mergePositions` round trip
+        // through the configured CTF mock and assert no value left the vault.
+        uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
+        uint256 attackerUsdcBefore = usdc.balanceOf(attacker);
+
+        // The mock derives position ids as keccak256(abi.encode(conditionId,
+        // indexSet)); indexSet 1 = YES, 2 = NO.
+        uint256 yesPositionId = uint256(keccak256(abi.encode(CONDITION, uint256(1))));
+        uint256 noPositionId = uint256(keccak256(abi.encode(CONDITION, uint256(2))));
+
+        // Trading key splits USDC into a complete binary outcome-token set.
+        uint256 splitAmount = ERC20_AMOUNT / 2;
+        vm.prank(tradingKey);
+        vault.splitPosition(CONDITION, splitAmount);
+
+        // USDC moved from the vault into the CTF; both outcome tokens minted to
+        // the vault. Value only TRANSFORMED — it did not leave the vault, and
+        // none of it reached `attacker`.
+        assertEq(
+            usdc.balanceOf(address(vault)),
+            vaultUsdcBefore - splitAmount,
+            "splitPosition moved the wrong amount of USDC out of the vault"
+        );
+        assertEq(
+            conditionalTokens.balanceOf(address(vault), yesPositionId),
+            splitAmount,
+            "splitPosition did not mint the YES outcome token to the vault"
+        );
+        assertEq(
+            conditionalTokens.balanceOf(address(vault), noPositionId),
+            splitAmount,
+            "splitPosition did not mint the NO outcome token to the vault"
+        );
+        assertEq(usdc.balanceOf(attacker), attackerUsdcBefore, "splitPosition leaked USDC to an external address");
+        assertEq(
+            conditionalTokens.balanceOf(attacker, yesPositionId),
+            0,
+            "splitPosition leaked the YES outcome token to an external address"
+        );
+        assertEq(
+            conditionalTokens.balanceOf(attacker, noPositionId),
+            0,
+            "splitPosition leaked the NO outcome token to an external address"
+        );
+
+        // Trading key merges the complete set back — the exact inverse of split.
+        vm.prank(tradingKey);
+        vault.mergePositions(CONDITION, splitAmount);
+
+        // After the round trip the vault's USDC balance is exactly what it was
+        // before the split, the outcome tokens are burned, and `attacker`
+        // received nothing — value was only ever transformed, never extracted.
+        assertEq(
+            usdc.balanceOf(address(vault)),
+            vaultUsdcBefore,
+            "a trading-key split/merge round trip changed the vault's USDC balance"
+        );
+        assertEq(
+            conditionalTokens.balanceOf(address(vault), yesPositionId),
+            0,
+            "mergePositions did not burn the vault's YES outcome token"
+        );
+        assertEq(
+            conditionalTokens.balanceOf(address(vault), noPositionId),
+            0,
+            "mergePositions did not burn the vault's NO outcome token"
+        );
+        assertEq(
+            usdc.balanceOf(attacker), attackerUsdcBefore, "a trading-key split/merge round trip leaked USDC to attacker"
+        );
+
+        // `redeemPositions` likewise takes no recipient parameter — the CTF
+        // credits the resolved payout to `msg.sender` (the vault). The three
+        // CTF entrypoints share this structural property: none can name an
+        // external recipient, so no trading-key call has an external-asset-
+        // movement path even when it succeeds.
     }
 }
