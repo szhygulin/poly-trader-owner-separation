@@ -189,18 +189,24 @@ contract VaultAccessControlTest is Test {
     ///         and the gate on each. EVERY later phase that adds an entrypoint
     ///         MUST update this list and `test_NoTradingKeyEntrypoint`.
     ///
-    ///         | Selector                    | Gate              | Generic? |
-    ///         |-----------------------------|-------------------|----------|
-    ///         | setTradingKey(address)      | onlyOwner         | no       |
-    ///         | revokeTradingKey()          | onlyOwner         | no       |
-    ///         | pause()                     | onlyOwner         | no       |
-    ///         | unpause()                   | onlyOwner         | no       |
-    ///         | withdrawERC20(...)          | onlyOwner         | no       |
-    ///         | withdrawERC1155(...)        | onlyOwner         | no       |
-    ///         | transferOwnership(address)  | onlyOwner         | no       |
-    ///         | acceptOwnership()           | pendingOwner-gated| no       |
-    ///         | onERC1155Received(...)      | receiver-hook     | no       |
-    ///         | onERC1155BatchReceived(...) | receiver-hook     | no       |
+    ///         | Selector                          | Gate              | Generic? |
+    ///         |-----------------------------------|-------------------|----------|
+    ///         | setTradingKey(address)            | onlyOwner         | no       |
+    ///         | revokeTradingKey()                | onlyOwner         | no       |
+    ///         | pause()                           | onlyOwner         | no       |
+    ///         | unpause()                         | onlyOwner         | no       |
+    ///         | withdrawERC20(...)                | onlyOwner         | no       |
+    ///         | withdrawERC1155(...)              | onlyOwner         | no       |
+    ///         | transferOwnership(address)        | onlyOwner         | no       |
+    ///         | acceptOwnership()                 | pendingOwner-gated| no       |
+    ///         | addMarket(bytes32,uint256,uint256)| onlyOwner         | no       |
+    ///         | removeMarket(bytes32)             | onlyOwner         | no       |
+    ///         | onERC1155Received(...)            | receiver-hook     | no       |
+    ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
+    ///
+    ///         Phase 2 added the whitelist-admin pair `addMarket` / `removeMarket`;
+    ///         both are owner-gated (config admin, never trading-key-callable) —
+    ///         the trading key has no path to influence the market whitelist (T2).
     ///
     ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
     ///         delegatecall, no `approve`, no `setApprovalForAll`) and NONE is
@@ -281,6 +287,18 @@ contract VaultAccessControlTest is Test {
         vm.prank(tradingKey);
         vm.expectRevert(notOwner);
         vault.transferOwnership(attacker);
+
+        // Whitelist-admin functions (Phase 2) — the trading key cannot mutate
+        // the market whitelist. Non-zero placeholder ids are fine: each call
+        // reverts at the `onlyOwner` gate before any argument is inspected, so
+        // the trading key has zero path to whitelist a shady market (threat T2).
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.addMarket(bytes32(uint256(1)), 1, 2);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.removeMarket(bytes32(uint256(1)));
 
         // The vault still holds every asset — no trading-key call moved value.
         assertEq(usdc.balanceOf(address(vault)), ERC20_AMOUNT, "a trading-key call moved ERC-20 out of the vault");
