@@ -36,6 +36,29 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         the owner must be able to recover funds during an incident.
     bool public paused;
 
+    /// @notice A whitelisted Polymarket binary market: a CTF `conditionId`
+    ///         (the mapping key) paired with its two complementary ERC-1155
+    ///         outcome token ids (YES / NO `positionId`s). A zero `yesTokenId`
+    ///         means the conditionId is not whitelisted — presence is encoded by
+    ///         a non-zero record, cleared with `delete`.
+    struct Market {
+        uint256 yesTokenId;
+        uint256 noTokenId;
+    }
+
+    /// @notice Whitelisted markets keyed by CTF `conditionId`. A zero
+    ///         `yesTokenId` in the record means the conditionId is not
+    ///         whitelisted — `addMarket` rejects a zero `yesTokenId`, so a
+    ///         present market always has a non-zero record.
+    mapping(bytes32 => Market) public markets;
+
+    /// @notice Reverse index: outcome `tokenId` -> its market's `conditionId`.
+    ///         Covers BOTH the YES and NO token ids of every whitelisted market
+    ///         so a trading path holding only a `tokenId` (a CLOB order
+    ///         references the market solely via `tokenId`) can resolve and check
+    ///         it. A zero value means the `tokenId` is not whitelisted.
+    mapping(uint256 => bytes32) public tokenToCondition;
+
     /// @notice Thrown when a trading-key-gated call is made by a non-trading-key.
     error NotTradingKey();
     /// @notice Thrown when a trading-key-gated call is made while the role is revoked.
@@ -46,6 +69,18 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         the recipient is the highest-consequence withdrawal parameter, so
     ///         the vault rejects a zero address rather than relying on the token.
     error ZeroRecipient();
+    /// @notice Thrown when `addMarket` is called with a zero `conditionId`.
+    error ZeroConditionId();
+    /// @notice Thrown when `addMarket` is called with a zero outcome token id.
+    error ZeroTokenId();
+    /// @notice Thrown when a market's two outcome token ids are identical.
+    error DuplicateTokenId();
+    /// @notice Thrown when `addMarket` targets an already-whitelisted `conditionId`.
+    error MarketAlreadyWhitelisted();
+    /// @notice Thrown when an outcome token id is already mapped to another market.
+    error TokenAlreadyMapped();
+    /// @notice Thrown when `removeMarket` targets a `conditionId` that is not whitelisted.
+    error MarketNotWhitelisted();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -57,6 +92,10 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     event ERC20Withdrawn(address indexed token, address indexed to, uint256 amount);
     /// @notice Emitted on every owner ERC-1155 withdrawal.
     event ERC1155Withdrawn(address indexed token, address indexed to, uint256 id, uint256 amount);
+    /// @notice Emitted when the owner whitelists a market.
+    event MarketWhitelisted(bytes32 indexed conditionId, uint256 yesTokenId, uint256 noTokenId);
+    /// @notice Emitted when the owner removes a market from the whitelist.
+    event MarketRemoved(bytes32 indexed conditionId);
 
     /// @notice Restricts a call to the active trading key while the vault is not paused.
     /// @dev    INTENTIONALLY UNUSED in Phase 1 — the gate is defined now so the
@@ -143,5 +182,93 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         if (to == address(0)) revert ZeroRecipient();
         token.safeTransferFrom(address(this), to, id, amount, "");
         emit ERC1155Withdrawn(address(token), to, id, amount);
+    }
+
+    /// @notice Whitelists a Polymarket market — a CTF `conditionId` and its two
+    ///         complementary outcome token ids — making it tradeable (owner only).
+    /// @dev    Owner-only configuration: NOT gated by the emergency `paused`
+    ///         flag (pause gates trading, not owner config) and carries no
+    ///         `nonReentrant` (no external call) — mirrors the `setTradingKey` /
+    ///         `pause` admin precedent. The trading key is a non-owner and has
+    ///         no callable path here — the structural shady-market block (T2).
+    ///         The owner is trusted to verify off-chain that the token ids
+    ///         correspond to the `conditionId`; on-chain derivation is Phase 3.
+    ///         Rejections, in order: a zero `conditionId`, a zero outcome token
+    ///         id, identical YES/NO token ids, an already-whitelisted
+    ///         `conditionId`, and an outcome token id already mapped to another
+    ///         market (a reverse-index collision).
+    /// @param  conditionId The CTF condition id identifying the market.
+    /// @param  yesTokenId  The ERC-1155 outcome token id of the YES position.
+    /// @param  noTokenId   The ERC-1155 outcome token id of the NO position.
+    function addMarket(bytes32 conditionId, uint256 yesTokenId, uint256 noTokenId) external onlyOwner {
+        if (conditionId == bytes32(0)) revert ZeroConditionId();
+        if (yesTokenId == 0 || noTokenId == 0) revert ZeroTokenId();
+        if (yesTokenId == noTokenId) revert DuplicateTokenId();
+        if (markets[conditionId].yesTokenId != 0) revert MarketAlreadyWhitelisted();
+        if (tokenToCondition[yesTokenId] != bytes32(0) || tokenToCondition[noTokenId] != bytes32(0)) {
+            revert TokenAlreadyMapped();
+        }
+
+        markets[conditionId] = Market({ yesTokenId: yesTokenId, noTokenId: noTokenId });
+        tokenToCondition[yesTokenId] = conditionId;
+        tokenToCondition[noTokenId] = conditionId;
+        emit MarketWhitelisted(conditionId, yesTokenId, noTokenId);
+    }
+
+    /// @notice Removes a market from the whitelist; afterward neither the
+    ///         `conditionId` nor either outcome token id resolves as whitelisted
+    ///         (owner only).
+    /// @dev    Owner-only configuration: NOT `paused`-gated, NO `nonReentrant` —
+    ///         same precedent as `addMarket`. Copies the `Market` record into a
+    ///         `memory` local BEFORE any `delete`: deleting `markets[conditionId]`
+    ///         first would lose the token ids needed to clear the reverse index,
+    ///         leaving an orphaned `tokenToCondition` entry that keeps a
+    ///         de-whitelisted token resolving as whitelisted.
+    ///
+    ///         OPEN-ORDER OBLIGATION: de-whitelisting a market does NOT cancel
+    ///         CLOB orders the trading key already placed on it. An open order
+    ///         can still be matched and settled by the Polymarket operator after
+    ///         removal. The owner must separately cancel any such orders — that
+    ///         cancellation surface (`cancelOrder` / `incrementNonce`) is added
+    ///         in Phase 4, and Phase 5 may enforce it. Phase 2 records the
+    ///         obligation here; it adds no cancellation code.
+    /// @param  conditionId The CTF condition id of the market to remove.
+    function removeMarket(bytes32 conditionId) external onlyOwner {
+        Market memory m = markets[conditionId];
+        if (m.yesTokenId == 0) revert MarketNotWhitelisted();
+
+        delete tokenToCondition[m.yesTokenId];
+        delete tokenToCondition[m.noTokenId];
+        delete markets[conditionId];
+        emit MarketRemoved(conditionId);
+    }
+
+    /// @notice Returns whether a CTF `conditionId` is on the tradeable whitelist.
+    /// @dev    Safe default: returns `false` for any `conditionId` the owner
+    ///         never added — `addMarket` rejects a zero `conditionId`, so the
+    ///         zero key can never be populated.
+    /// @param  conditionId The CTF condition id to query.
+    /// @return True if the market is whitelisted.
+    function isConditionWhitelisted(bytes32 conditionId) public view returns (bool) {
+        return markets[conditionId].yesTokenId != 0;
+    }
+
+    /// @notice Returns whether an outcome `tokenId` belongs to a whitelisted market.
+    /// @dev    Safe default: returns `false` for any `tokenId` not on a
+    ///         whitelisted market. Resolves the reverse index a CLOB trading
+    ///         path uses when it holds only a `tokenId`.
+    /// @param  tokenId The ERC-1155 outcome token id to query.
+    /// @return True if the token id belongs to a whitelisted market.
+    function isTokenWhitelisted(uint256 tokenId) public view returns (bool) {
+        return tokenToCondition[tokenId] != bytes32(0);
+    }
+
+    /// @notice Resolves an outcome `tokenId` to its market's `conditionId`.
+    /// @dev    Returns `bytes32(0)` for any `tokenId` not on a whitelisted
+    ///         market — the reverse-index lookup later trading phases call.
+    /// @param  tokenId The ERC-1155 outcome token id to resolve.
+    /// @return The `conditionId` of the token's market, or zero if not whitelisted.
+    function marketOf(uint256 tokenId) public view returns (bytes32) {
+        return tokenToCondition[tokenId];
     }
 }
