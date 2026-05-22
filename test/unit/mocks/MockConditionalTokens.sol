@@ -49,8 +49,13 @@ contract MockConditionalTokens is ERC1155, IConditionalTokens {
         uint256[] calldata partition,
         uint256 amount
     ) external {
-        // Pull collateral from the caller — exercises the vault's scoped allowance.
-        collateralToken.transferFrom(msg.sender, address(this), amount);
+        // Pull collateral from the caller — exercises the vault's scoped
+        // allowance. Revert on a `false` return so the mock models a real
+        // (revert-on-failure) token, not one weaker than the Gnosis CTF, which
+        // uses `SafeERC20` internally. A non-reverting-on-failure regression
+        // (e.g. minting outcome tokens with no collateral pulled) cannot slip
+        // past this check.
+        require(collateralToken.transferFrom(msg.sender, address(this), amount), "transferFrom failed");
         // Mint `amount` of each outcome position to the caller (the vault).
         for (uint256 i; i < partition.length; ++i) {
             _mint(msg.sender, _positionId(conditionId, partition[i]), amount, "");
@@ -69,8 +74,9 @@ contract MockConditionalTokens is ERC1155, IConditionalTokens {
         for (uint256 i; i < partition.length; ++i) {
             _burn(msg.sender, _positionId(conditionId, partition[i]), amount);
         }
-        // Return collateral to the caller.
-        collateralToken.transfer(msg.sender, amount);
+        // Return collateral to the caller. Revert on a `false` return — see the
+        // `splitPosition` rationale above.
+        require(collateralToken.transfer(msg.sender, amount), "transfer failed");
     }
 
     /// @inheritdoc IConditionalTokens
@@ -94,7 +100,8 @@ contract MockConditionalTokens is ERC1155, IConditionalTokens {
             payout += bal * _payoutNumerators[conditionId][slot] / den;
             _burn(msg.sender, pid, bal);
         }
-        if (payout > 0) collateralToken.transfer(msg.sender, payout);
+        // Revert on a `false` return — see the `splitPosition` rationale above.
+        if (payout > 0) require(collateralToken.transfer(msg.sender, payout), "transfer failed");
     }
 
     /// @inheritdoc IConditionalTokens
