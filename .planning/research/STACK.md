@@ -1,0 +1,107 @@
+# Stack Research
+
+**Domain:** EVM smart-contract vault — Polygon / Polymarket DeFi
+**Researched:** 2026-05-22
+**Confidence:** HIGH (on-chain facts verified against cloned Polymarket source)
+
+## Recommended Stack
+
+### Core Technologies
+
+| Technology | Version | Purpose | Why Recommended |
+|------------|---------|---------|-----------------|
+| Solidity | ^0.8.24 | Smart-contract language | 0.8.x eliminates integer overflow/underflow by default; 0.8.20+ adds PUSH0 optimisation; stay current within 0.8.x for security patches. CTFExchange pins 0.8.15 — the vault can run a newer patch, it just needs identical EIP-712 encoding |
+| Foundry (forge / cast / anvil) | latest stable | Build, test, fork-test, deploy | Polymarket's own repos use Foundry; native Polygon fork testing via `--fork-url`; built-in fuzzer and invariant-test runner; `cast` for deployment scripting. Hardhat cannot match fork-fuzz ergonomics for this domain |
+| OpenZeppelin Contracts | ^5.x | Access control, EIP-712, ReentrancyGuard, SafeERC20, ERC1155Holder | Battle-tested; Ownable2Step, ReentrancyGuard, ECDSA are direct requirements. OZ5 dropped legacy patterns; use it unless a dependency forces OZ4 |
+| solady | latest | Gas-efficient SignatureCheckerLib, ECDSA | CTFExchange itself uses `solady/utils/SignatureCheckerLib` — verified in Signatures.sol. Using the same library eliminates a class of signature-encoding mismatches |
+
+### Supporting Libraries
+
+| Library | Version | Purpose | When to Use |
+|---------|---------|---------|-------------|
+| OpenZeppelin `EIP712` | included in OZ | EIP-712 domain separator + `_hashTypedDataV4` helper | Required in the vault's EIP-712 order-hash library; must replicate domain name "Polymarket CTF Exchange" and version "1" exactly |
+| OpenZeppelin `Ownable2Step` | included in OZ | Two-step ownership transfer | Owner = withdrawal key; two-step prevents accidental loss of withdrawal authority |
+| OpenZeppelin `ReentrancyGuard` | included in OZ | Reentrancy protection | ERC-1155 receiver hooks (`onERC1155Received`) create reentrancy vectors; guard all state-changing entry points |
+| OpenZeppelin `SafeERC20` | included in OZ | Safe USDC transfers | USDC on Polygon does not revert on failure on some code paths; SafeERC20 wraps this correctly |
+| OpenZeppelin `ERC1155Holder` | included in OZ | Accept incoming ERC-1155 transfers | Required for vault to hold CTF outcome tokens |
+
+### Development Tools
+
+| Tool | Purpose | Notes |
+|------|---------|-------|
+| `forge test` | Unit + fuzz + invariant tests | `--match-test`, `--fuzz-runs`, `--invariant-runs` flags; run invariant suite pre-audit |
+| `forge test --fork-url <polygon-rpc>` | Fork-based integration tests against live Polymarket contracts | Use a Polygon archive RPC (Alchemy / QuickNode); pin block number for reproducibility |
+| `forge coverage` | Line/branch coverage report | Gate on coverage before external audit |
+| `forge script` | Deployment scripts | Use `--broadcast` + `--verify` for Polygon mainnet deploys; check `script/` folder conventions |
+| `cast call` | Query live state during development | Useful to inspect Exchange `nonces`, `orderStatus`, `isAdmin` etc. |
+| `slither` | Static analysis | Run before audit; catches common Solidity issues |
+| `echidna` | Property-based fuzzing (optional) | Use alongside Foundry invariants for audit prep |
+
+## Installation
+
+```bash
+# Install Foundry
+curl -L https://foundry.paradigm.xyz | bash && foundryup
+
+# Initialise project
+forge init poly-trader-vault --no-commit
+cd poly-trader-vault
+
+# Install dependencies via forge soldeer or git submodules
+forge install OpenZeppelin/openzeppelin-contracts --no-commit
+forge install Vectorized/solady --no-commit
+
+# remappings.txt
+echo "openzeppelin-contracts/=lib/openzeppelin-contracts/" >> remappings.txt
+echo "solady/=lib/solady/src/" >> remappings.txt
+```
+
+## Alternatives Considered
+
+| Recommended | Alternative | When to Use Alternative |
+|-------------|-------------|-------------------------|
+| Custom immutable vault | Gnosis Safe + Zodiac roles | Safe is viable if immutability is relaxed and the team already operates a Safe; Zodiac lacks EIP-712 order-hash validation primitives out of the box |
+| Custom immutable vault | ERC-4337 account abstraction | 4337 paymaster/bundler infrastructure is still maturing on Polygon; adds complexity without security benefit for a custody-only vault |
+| OpenZeppelin | solmate | solmate is lighter but OZ has wider audit history; for a fund-custody contract, audit history beats gas savings |
+| Foundry fork tests | Hardhat mainnet forking | Hardhat lacks native invariant testing; Foundry's `--fork-url` is simpler to configure for Polygon |
+
+## What NOT to Use
+
+| Avoid | Why | Use Instead |
+|-------|-----|-------------|
+| Upgradeable proxy (TransparentUpgradeableProxy, UUPS) | An upgrade slot is a withdrawal-key bypass: a compromised owner can upgrade the logic to drain funds; violates the immutable-by-design decision | Immutable contract; owner exits and redeployes a new vault on bugs |
+| Hardhat | No native invariant-test runner; slower fork tests; not used by Polymarket's own repos | Foundry |
+| Generic multicall / `execute(address, bytes)` entrypoint | Lets the trading key call arbitrary contracts, defeating the "no generic external call" security model | Narrow typed entrypoints only |
+| ERC-4337 `UserOperation` flow | EntryPoint contract on Polygon is a third-party dependency; adds bundle-latency on top of CLOB latency; POLY_1271 + the vault's own `isValidSignature` already handle the EIP-1271 flow | Direct EIP-1271 |
+| `tx.origin` for authorisation | Classic vulnerability; always fails in calls from Polymarket's operator | `msg.sender` checks |
+
+## Stack Patterns by Variant
+
+**If the V2 CLOB API rejects non-standard signature blobs (live validation fails):**
+- Use on-chain order pre-registration: the trading key calls `vault.registerOrderHash(hash)` before submitting the order off-chain; `isValidSignature` checks the registry map
+- This removes the need to carry order contents in the signature blob, at the cost of one extra on-chain tx per order batch
+
+**If gas optimisation becomes critical:**
+- Swap OZ `ECDSA` for `solady/utils/ECDSA` (the same library ctf-exchange uses internally)
+- Avoid dynamic arrays in the guardrail state; pack epoch counters into a single storage slot
+
+**If audit scope needs to be minimised:**
+- Keep the EIP-712 library (OrderHashLib) as a pure library with no storage; makes it trivially auditable in isolation
+
+## Version Compatibility
+
+| Package | Compatible With | Notes |
+|---------|-----------------|-------|
+| OZ Contracts ^5.x | Solidity ^0.8.20 | OZ5 requires 0.8.20+; if Solidity 0.8.15–0.8.19 is needed, use OZ 4.x |
+| solady latest | Solidity ^0.8.x | No breaking changes in SignatureCheckerLib across recent versions |
+| Foundry latest | Solidity 0.8.x any patch | Foundry auto-downloads the correct solc version from `foundry.toml` |
+
+## Sources
+
+- Cloned `Polymarket/ctf-exchange` source — `foundry.toml` (solc = 0.8.15), `Signatures.sol` (solady import verified), `CTFExchange.sol` (Foundry project structure confirmed)
+- Cloned `OrderStructs.sol` — `pragma solidity <0.9.0` (open upper bound, any 0.8.x works)
+- OpenZeppelin documentation — Ownable2Step, ReentrancyGuard, ERC1155Holder APIs
+
+---
+*Stack research for: EVM smart-contract vault / Polymarket CLOB*
+*Researched: 2026-05-22*
