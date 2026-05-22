@@ -2,6 +2,7 @@
 pragma solidity 0.8.24;
 
 import { Test } from "forge-std/Test.sol";
+import { Vm } from "forge-std/Vm.sol";
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { PolymarketVault } from "../../src/PolymarketVault.sol";
 
@@ -176,6 +177,24 @@ contract VaultWhitelistTest is Test {
         vm.prank(owner);
         vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
         vault.removeMarket(CONDITION_A);
+    }
+
+    /// @notice WHTL-02 — PITFALL-4 GUARD: `removeMarket` on a never-added
+    ///         conditionId emits NO `MarketRemoved` event. The revert in
+    ///         `test_RemoveMarket_NotWhitelistedReverts` proves the call fails,
+    ///         but a hypothetical implementation that emitted `MarketRemoved`
+    ///         *before* the not-whitelisted check would still pass that test —
+    ///         the revert rolls the event back. This test records all logs and
+    ///         asserts none were emitted, so the event-ordering regression
+    ///         Pitfall 4 warns about fails the suite directly rather than being
+    ///         left to code review. See 02-RESEARCH.md § Pitfall 4.
+    function test_RemoveMarket_NotWhitelistedEmitsNoEvent() public {
+        vm.recordLogs();
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.MarketNotWhitelisted.selector);
+        vault.removeMarket(CONDITION_A);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 0, "MarketRemoved emitted for a never-whitelisted market");
     }
 
     /// @notice WHTL-02 — a non-owner caller cannot remove a market. The trading
