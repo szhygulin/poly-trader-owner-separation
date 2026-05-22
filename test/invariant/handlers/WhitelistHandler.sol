@@ -36,12 +36,23 @@ contract WhitelistHandler is Test {
 
     /// @dev Maps a fuzzed seed to a deterministic non-owner, non-zero caller.
     ///      Forcing the caller off the owner address is what makes every
-    ///      handler action a non-owner action. Copied from `VaultHandler`.
+    ///      handler action a non-owner action — and therefore the whole point
+    ///      of the T2 invariant. The exclusion is unconditional: any hash that
+    ///      lands on `owner` or `address(0)` is deterministically nudged off
+    ///      both forbidden addresses, and the final `assert` makes the
+    ///      guarantee fail loudly rather than depend on bit-parity of the
+    ///      `owner` address. A handler call that ran as the owner would
+    ///      legitimately mutate the whitelist and silently turn the invariant
+    ///      into a tautology — the `assert` prevents that.
     function _nonOwnerCaller(address seed) internal view returns (address caller) {
-        caller = address(uint160(uint256(keccak256(abi.encode(seed))) | 1));
-        if (caller == owner) {
-            caller = address(uint160(uint256(uint160(caller)) ^ 1));
+        caller = address(uint160(uint256(keccak256(abi.encode(seed)))));
+        if (caller == owner || caller == address(0)) {
+            caller = address(uint160(uint256(uint160(caller)) + 1));
+            if (caller == owner || caller == address(0)) {
+                caller = address(uint160(uint256(uint160(caller)) + 1));
+            }
         }
+        assert(caller != owner && caller != address(0));
     }
 
     /// @notice A non-owner attempt to whitelist a market. Must always revert at
@@ -50,8 +61,14 @@ contract WhitelistHandler is Test {
         address actor = _nonOwnerCaller(callerSeed);
         vm.prank(actor);
         try vault.addMarket(conditionId, yesTokenId, noTokenId) {
-            // A non-owner addMarket must never succeed; if it does the
-            // invariant assertions in the test will catch the set mutation.
+            // A non-owner addMarket must NEVER succeed. A success here is a
+            // T2 breach for the exact fuzzed market — fail the run loudly
+            // rather than relying solely on the two narrow `SEED_*` /
+            // `ABSENT_*` invariant assertions, which would not cover this
+            // arbitrary fuzzed `conditionId`. A `revert` in a `try` BODY is
+            // not caught by the `catch` below; it propagates and aborts the
+            // run.
+            revert("WhitelistHandler: non-owner addMarket succeeded");
         } catch {
             // Expected — non-owner is rejected with OwnableUnauthorizedAccount.
         }
@@ -64,7 +81,12 @@ contract WhitelistHandler is Test {
         address actor = _nonOwnerCaller(callerSeed);
         vm.prank(actor);
         try vault.removeMarket(conditionId) {
-            // A non-owner removeMarket must never succeed.
+            // A non-owner removeMarket must NEVER succeed. A success here is a
+            // T2 breach for the exact fuzzed market — fail the run loudly
+            // rather than relying solely on the narrow `SEED_*` invariant
+            // assertion. A `revert` in a `try` BODY is not caught by the
+            // `catch` below; it propagates and aborts the run.
+            revert("WhitelistHandler: non-owner removeMarket succeeded");
         } catch {
             // Expected — non-owner is rejected.
         }
