@@ -57,8 +57,8 @@ ACCS-01, ACCS-02, ACCS-03, ACCS-04, ACCS-05, ACCS-06.
   convenience depositor is acceptable if it adds no trust surface.
 - **Withdrawal (WTHD-01/02):** owner-only typed entrypoints —
   `withdrawERC20(IERC20 token, address to, uint256 amount)` and
-  `withdrawERC1155(uint256 id, address to, uint256 amount)` (a batch variant is
-  fine). Generic over any token/id — the owner withdrawing their own assets is
+  `withdrawERC1155(IERC1155 token, uint256 id, address to, uint256 amount)` —
+  generic over token/id, mirroring `withdrawERC20` (a batch variant is fine). Generic over any token/id — the owner withdrawing their own assets is
   always permitted. Use `SafeERC20` for ERC-20 transfers.
 - **No generic external call (ACCS-06):** the vault must NOT expose any
   `execute(address,bytes)` / multicall / delegatecall / arbitrary-call function.
