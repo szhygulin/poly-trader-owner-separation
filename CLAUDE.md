@@ -130,3 +130,31 @@ Do not make direct repo edits outside a GSD workflow unless the user explicitly 
 > Profile not yet configured. Run `/gsd-profile-user` to generate your developer profile.
 > This section is managed by `generate-claude-profile` -- do not edit manually.
 <!-- GSD:profile-end -->
+
+---
+
+## Build, Test & Environment
+
+> Orchestrator-maintained. Read before any build, test, or dependency action.
+
+**Toolchain — already installed, do NOT reinstall:**
+- Foundry (`forge` 1.2.2); solc `0.8.24` cached; `evm_version = "paris"`.
+- Dependencies in `lib/` as git submodules: `forge-std` v1.16.1, `openzeppelin-contracts` v5.1.0, `solady` v0.1.26.
+- Remappings in `remappings.txt`: `@openzeppelin/contracts/`, `forge-std/`, `solady/`.
+
+**Commands:**
+- Build: `forge build`
+- Unit / fuzz / invariant tests: `forge test` — the default profile excludes `test/integration/**`.
+- Fork integration tests: `FOUNDRY_PROFILE=integration forge test --fork-url "$POLYGON_RPC_URL"` — needs a Polygon RPC.
+
+**Environment constraints — critical:**
+- Subagents have NO network access. Never run `forge install`, `forge update`, `git clone`, `curl`, or `npm install` — all dependencies are already installed.
+- Subagents CANNOT run fork/integration tests (no reachable RPC). Write fork tests under `test/integration/` so the default `forge test` skips them; do NOT run them — the orchestrator runs the integration suite.
+- Unit, fuzz, and invariant tests run fully offline — write and run those normally.
+
+**Test layout:**
+- `test/unit/` — offline unit tests, run by default.
+- `test/invariant/` — offline invariant tests, run by default.
+- `test/integration/` — Polygon-fork tests against real Polymarket contracts; excluded from default `forge test`; run by the orchestrator only.
+
+**Reference source:** the cloned Polymarket contracts are at `/tmp/poly-research/` (`ctf-exchange/`, `neg-risk-ctf-adapter/`, `uma-ctf-adapter/`). Use these via Read/Grep as the authoritative reference for the `Order` struct, EIP-712 domain, signature validation, fees, and addresses — do not fetch from the network.
