@@ -114,7 +114,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260523-qmw | Lock latency + immutability stance, kill REGR-01, document trader-side scope boundary in PROJECT.md | 2026-05-23 | 6059f1c | [260523-qmw-lock-latency-immutability-stance-kill-re](./quick/260523-qmw-lock-latency-immutability-stance-kill-re/) |
-| 260523-r29 | Clean V2-retrofit doc drift — remove stale fee cap + USDC->PMCT in PROJECT.md + retire REGR-01 references in STATE.md | 2026-05-23 | (pending) | [260523-r29-clean-v2-retrofit-doc-drift-remove-stale](./quick/260523-r29-clean-v2-retrofit-doc-drift-remove-stale/) |
+| 260523-r29 | Clean V2-retrofit doc drift — remove stale fee cap + USDC->PMCT in PROJECT.md + retire REGR-01 references in STATE.md | 2026-05-23 | 62877d6 | [260523-r29-clean-v2-retrofit-doc-drift-remove-stale](./quick/260523-r29-clean-v2-retrofit-doc-drift-remove-stale/) |
 
 ## Deferred Items
 
