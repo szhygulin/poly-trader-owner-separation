@@ -455,4 +455,145 @@ contract VaultCollateralModelTest is Test {
         vm.expectRevert(PolymarketVault.CollateralNotSet.selector);
         vault.unwrapCollateral(1);
     }
+
+    // ---------- setPmct revoke-then-grant hardening (review M1 / M2) ----------
+    //
+    // The setter has to rotate PMCT-side allowances on every wired downstream
+    // (`exchange`, `ctfAdapter`, `collateralOfframp`) and refuse to clear PMCT
+    // while ANY downstream is still wired — otherwise the vault can reach
+    // `pmct == 0 && exchange != 0` (an asymmetric break of the invariant
+    // `setExchange` already enforces in the other direction).
+
+    /// @notice setPmct rotation — when ALL three PMCT downstreams are wired,
+    ///         a rotation from PMCT A to PMCT B zeros A's allowance to every
+    ///         downstream AND max-grants B to every downstream. Mirrors the
+    ///         post-condition of a fresh wiring sequence.
+    function test_SetPmct_RotatesAllowancesAcrossDownstream() public {
+        // Use the existing offramp1 + a fresh "adapter" address for the
+        // ctfAdapter slot. setCtfAdapter only reads the address — the
+        // allowance assertions read storage on the ERC-20 directly.
+        address adapter = makeAddr("ctfAdapter");
+
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
+        vault.setExchange(address(exchange));
+        vault.setCtfAdapter(adapter);
+        vault.setCollateralOfframp(address(offramp1));
+
+        // PMCT A is wired to all three downstreams.
+        assertEq(pmct.allowance(address(vault), address(exchange)), type(uint256).max);
+        assertEq(pmct.allowance(address(vault), adapter), type(uint256).max);
+        assertEq(pmct.allowance(address(vault), address(offramp1)), type(uint256).max);
+
+        // Rotate to PMCT B.
+        vault.setPmct(address(pmct2));
+        vm.stopPrank();
+
+        // OLD PMCT's allowance to every downstream is zeroed.
+        assertEq(
+            pmct.allowance(address(vault), address(exchange)),
+            0,
+            "OLD PMCT allowance to exchange not revoked on setPmct rotation"
+        );
+        assertEq(
+            pmct.allowance(address(vault), adapter),
+            0,
+            "OLD PMCT allowance to ctfAdapter not revoked on setPmct rotation"
+        );
+        assertEq(
+            pmct.allowance(address(vault), address(offramp1)),
+            0,
+            "OLD PMCT allowance to collateralOfframp not revoked on setPmct rotation"
+        );
+
+        // NEW PMCT's allowance to every downstream is max.
+        assertEq(
+            pmct2.allowance(address(vault), address(exchange)),
+            type(uint256).max,
+            "NEW PMCT allowance to exchange not granted on setPmct rotation"
+        );
+        assertEq(
+            pmct2.allowance(address(vault), adapter),
+            type(uint256).max,
+            "NEW PMCT allowance to ctfAdapter not granted on setPmct rotation"
+        );
+        assertEq(
+            pmct2.allowance(address(vault), address(offramp1)),
+            type(uint256).max,
+            "NEW PMCT allowance to collateralOfframp not granted on setPmct rotation"
+        );
+    }
+
+    /// @notice setPmct clear — `setPmct(address(0))` reverts
+    ///         `PmctInUseByDownstream` while ANY downstream still consumes PMCT.
+    ///         Symmetric to `setExchange`'s `PmctNotSet` guard — closes the
+    ///         asymmetric invariant gap.
+    function test_SetPmct_ClearRevertsWhileDownstreamWired() public {
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
+        vault.setExchange(address(exchange));
+
+        vm.expectRevert(PolymarketVault.PmctInUseByDownstream.selector);
+        vault.setPmct(address(0));
+        vm.stopPrank();
+
+        // Storage unchanged.
+        assertEq(vault.pmct(), address(pmct), "PMCT storage moved despite PmctInUseByDownstream revert");
+    }
+
+    /// @notice setPmct clear — once every downstream is unwired,
+    ///         `setPmct(address(0))` succeeds (the canonical unwire order).
+    function test_SetPmct_ClearSucceedsAfterDownstreamUnwired() public {
+        address adapter = makeAddr("ctfAdapter");
+
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
+        vault.setExchange(address(exchange));
+        vault.setCtfAdapter(adapter);
+        vault.setCollateralOfframp(address(offramp1));
+
+        // Unwire each downstream first.
+        vault.setExchange(address(0));
+        vault.setCtfAdapter(address(0));
+        vault.setCollateralOfframp(address(0));
+
+        // Now setPmct(0) succeeds.
+        vault.setPmct(address(0));
+        vm.stopPrank();
+
+        assertEq(vault.pmct(), address(0), "PMCT not cleared after every downstream was unwired");
+    }
+
+    /// @notice setPmct rotation — with only ONE downstream wired the setter
+    ///         only touches that downstream's allowance (no spurious zeroing
+    ///         or granting on unwired slots, which would cost gas and obscure
+    ///         the audit trail).
+    function test_SetPmct_PartiallyWiredRevokeOnRotation() public {
+        // Wire exchange only — adapter + offramp deliberately left at zero.
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
+        vault.setExchange(address(exchange));
+
+        // Pre-condition: exchange has max PMCT A allowance; the other
+        // (unwired) addresses have nothing.
+        assertEq(pmct.allowance(address(vault), address(exchange)), type(uint256).max);
+        assertEq(pmct.allowance(address(vault), address(offramp1)), 0);
+
+        // Rotate PMCT.
+        vault.setPmct(address(pmct2));
+        vm.stopPrank();
+
+        // Exchange's PMCT A allowance is now zero; its PMCT B allowance is max.
+        assertEq(pmct.allowance(address(vault), address(exchange)), 0, "OLD PMCT not revoked on the wired exchange");
+        assertEq(
+            pmct2.allowance(address(vault), address(exchange)),
+            type(uint256).max,
+            "NEW PMCT not granted on the wired exchange"
+        );
+
+        // Offramp was never wired — both old and new PMCT allowances to it
+        // are still zero (no spurious approve call was issued).
+        assertEq(pmct.allowance(address(vault), address(offramp1)), 0);
+        assertEq(pmct2.allowance(address(vault), address(offramp1)), 0);
+    }
 }

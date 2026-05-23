@@ -202,6 +202,17 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         `forceApprove`; failing fast with a typed error makes the
     ///         missing-config root cause explicit.
     error PmctNotSet();
+    /// @notice Thrown when `setPmct(address(0))` is called while any
+    ///         downstream integration that consumes PMCT (`exchange`,
+    ///         `ctfAdapter`, or `collateralOfframp`) is still wired. Clearing
+    ///         PMCT in that state would leave the downstream holding a stale
+    ///         max allowance to a now-orphaned PMCT slot and would also
+    ///         transition the vault to `pmct == 0 && exchange != 0` — a state
+    ///         from which `splitPosition` / `mergePositions` revert with an
+    ///         opaque "call to zero-code address" rather than the typed
+    ///         `PmctNotSet`. The canonical un-wiring order is: unwire each
+    ///         downstream via its own setter first, then clear PMCT.
+    error PmctInUseByDownstream();
     /// @notice Thrown when `wrapCollateral` / `setCollateralOnramp` is called
     ///         before the owner has configured the V2 `CollateralOnramp`
     ///         address. Typed error so the missing-wiring failure mode is
@@ -531,22 +542,74 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
 
     /// @notice Sets or changes the V2 trading-collateral (PMCT) address
     ///         (owner only).
-    /// @dev    Owner-only configuration — mirrors the `setCollateral` /
-    ///         `setConditionalTokens` precedent: NOT `paused`-gated, NO
+    /// @dev    Owner-only configuration — NOT `paused`-gated, NO
     ///         `nonReentrant`. The trading key has no callable path here.
     ///
-    ///         This setter only updates storage. The Exchange-side allowance
-    ///         on PMCT is granted by `setExchange`, which reverts
-    ///         `PmctNotSet` if this address is still zero — so the canonical
-    ///         deployment order is: `setPmct` first, then `setExchange`. The
-    ///         offramp-side allowance on PMCT is granted by
-    ///         `setCollateralOfframp`.
-    /// @param  newPmct The new PMCT address. May be `address(0)`, which clears
-    ///                  the integration (and any future `setExchange` reverts
-    ///                  `PmctNotSet` until PMCT is re-configured).
+    ///         Allowance management — revoke-then-grant across EVERY wired
+    ///         downstream consumer of PMCT (mirrors `setExchange` /
+    ///         `setCtfAdapter` / `setCollateralOfframp` allowance discipline,
+    ///         carried across the THREE downstream spenders at once). The
+    ///         OLD PMCT's max allowance to each currently-wired downstream
+    ///         (`exchange`, `ctfAdapter`, `collateralOfframp`) is revoked
+    ///         FIRST so no stale allowance is left to a decommissioned PMCT.
+    ///         Storage is then updated. If the NEW PMCT is non-zero, it is
+    ///         max-approved to each currently-wired downstream so the
+    ///         post-condition matches a fresh wiring sequence (`setPmct` →
+    ///         `setExchange` / `setCtfAdapter` / `setCollateralOfframp`).
+    ///
+    ///         Clearing PMCT (`newPmct == address(0)`) is REJECTED while any
+    ///         downstream that consumes PMCT is still wired — `PmctInUseByDownstream`.
+    ///         This preserves the `setExchange` / `setCtfAdapter`
+    ///         `pmct != address(0)` invariant in both directions: a wired
+    ///         downstream cannot reach a stale state via `setPmct(0)` because
+    ///         the symmetry now blocks that mis-sequence. The canonical
+    ///         unwire order is: clear each downstream via its own setter
+    ///         (passing `address(0)`) first, then `setPmct(address(0))`.
+    /// @param  newPmct The new PMCT address. May be `address(0)` ONLY when
+    ///                  every PMCT-consuming downstream (`exchange`,
+    ///                  `ctfAdapter`, `collateralOfframp`) is already cleared.
     function setPmct(address newPmct) external onlyOwner {
         address oldPmct = pmct;
+
+        // Block clearing PMCT while any downstream still consumes it.
+        if (
+            newPmct == address(0)
+                && (exchange != address(0) || ctfAdapter != address(0) || collateralOfframp != address(0))
+        ) {
+            revert PmctInUseByDownstream();
+        }
+
+        // Revoke OLD PMCT's allowances to every currently-wired downstream
+        // FIRST — revoke-then-grant precedent applied across the three
+        // PMCT-consuming spenders simultaneously.
+        if (oldPmct != address(0)) {
+            if (exchange != address(0)) {
+                IERC20(oldPmct).forceApprove(exchange, 0);
+            }
+            if (ctfAdapter != address(0)) {
+                IERC20(oldPmct).forceApprove(ctfAdapter, 0);
+            }
+            if (collateralOfframp != address(0)) {
+                IERC20(oldPmct).forceApprove(collateralOfframp, 0);
+            }
+        }
+
         pmct = newPmct;
+
+        // Grant NEW PMCT max allowance to every currently-wired downstream
+        // so the post-condition matches a fresh wiring sequence.
+        if (newPmct != address(0)) {
+            if (exchange != address(0)) {
+                IERC20(newPmct).forceApprove(exchange, type(uint256).max);
+            }
+            if (ctfAdapter != address(0)) {
+                IERC20(newPmct).forceApprove(ctfAdapter, type(uint256).max);
+            }
+            if (collateralOfframp != address(0)) {
+                IERC20(newPmct).forceApprove(collateralOfframp, type(uint256).max);
+            }
+        }
+
         emit PmctSet(oldPmct, newPmct);
     }
 
