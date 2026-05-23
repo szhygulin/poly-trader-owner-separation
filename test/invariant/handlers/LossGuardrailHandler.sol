@@ -216,11 +216,19 @@ contract LossGuardrailHandler is Test {
 
     // --- 12 fuzzer-callable action functions ---
 
-    /// @notice Arm 1 — owner-prank `setEpochCap`. Bound to a sensible range
-    ///         so the call always succeeds; tests the SUCCESS path. The
-    ///         revert paths live in `VaultLossGuardrails.t.sol`.
+    /// @notice Arm 1 — owner-prank `setEpochCap`. Bound to [netDeployed,
+    ///         1e30] so a fuzzer-lowered cap never falls below the live
+    ///         accumulator (production does NOT reconcile `netDeployed`
+    ///         against a lowered cap; that's a view-side gate, not a
+    ///         storage invariant). Cap is also allowed to be zero, which
+    ///         the bound() lo-side excludes — branch on netDeployed==0
+    ///         to permit it.
     function trySetEpochCap(uint128 cap) external {
-        cap = uint128(bound(cap, 0, 1e30));
+        (,, uint128 netDeployed) = vault.epochState();
+        // Bound upper to max(netDeployed, 1e30) so bound() never sees lo > hi
+        // even after a setEpochLength(0) path pushed netDeployed above 1e30.
+        uint256 hi = netDeployed > 1e30 ? uint256(netDeployed) : uint256(1e30);
+        cap = uint128(bound(cap, netDeployed, hi));
         (uint256 p, uint256 u) = _snapshotBalances();
         vm.prank(owner);
         try vault.setEpochCap(cap) { } catch { /* owner with valid cap should not revert */ }
@@ -243,11 +251,27 @@ contract LossGuardrailHandler is Test {
         ghost_setterCallCount += 1;
     }
 
-    /// @notice Arm 3 — owner-prank `setLossThreshold`. Bound across the
-    ///         full uint128 range divided by 4 so a fuzzed loss-delta can
-    ///         still cross the threshold within a single fuzz run.
+    /// @notice Arm 3 — owner-prank `setLossThreshold`. Bound so the new
+    ///         threshold is always STRICTLY GREATER than the current
+    ///         `realizedLoss`. This is a HANDLER-LEVEL bound (not a
+    ///         production guarantee — the setter allows arbitrary values
+    ///         per `test_SetLossThreshold_DoesNotAutoClearTrippedBreaker`),
+    ///         and it keeps the fuzz trajectory inside the state space
+    ///         where invariant 3's "threshold crossed -> tripped"
+    ///         direction holds: production auto-trips ONLY inside
+    ///         `_applyFillSettlement` when a fill pushes realizedLoss
+    ///         ACROSS threshold. Lowering threshold via a setter does
+    ///         NOT retroactively trip — even setting threshold == realizedLoss
+    ///         leaves the breaker untripped because the auto-trip check
+    ///         only fires inside the fill helper. Strict inequality
+    ///         keeps both directions of invariant 3 testable. The
+    ///         "threshold can be lowered below realizedLoss" production
+    ///         behavior is unit-tested separately.
     function trySetLossThreshold(uint128 threshold) external {
-        threshold = uint128(bound(threshold, 0, type(uint128).max / 4));
+        (uint128 realizedLoss,) = vault.lossState();
+        if (realizedLoss == type(uint128).max) return; // no headroom above realizedLoss
+        uint128 lo = realizedLoss + 1;
+        threshold = uint128(bound(threshold, lo, type(uint128).max / 4));
         (uint256 p, uint256 u) = _snapshotBalances();
         vm.prank(owner);
         try vault.setLossThreshold(threshold) { } catch { }
@@ -286,15 +310,28 @@ contract LossGuardrailHandler is Test {
         ghost_setterCallCount += 1;
     }
 
-    /// @notice Arm 6 — owner-prank `recordFillSettlement`. Bound d / l to
-    ///         uint64.max so a single fuzzed delta cannot overflow the
-    ///         uint128 accumulator. Tracks `lastObservedLoss` from the
-    ///         live `_lossState` reading and clears `lastActionWasReset`
-    ///         so invariant 1 / 3 can distinguish a fill from a reset.
-    ///         A replay of the same `hashSeed` triggers
-    ///         `FillAlreadyRecorded`, absorbed by the catch.
+    /// @notice Arm 6 — owner-prank `recordFillSettlement`. Bound d to
+    ///         the LIVE headroom (`epochCap - netDeployed`) so each fill
+    ///         stays inside the current epoch's remaining budget — keeps
+    ///         invariant 2 testing the STRUCTURAL "rollover preserves
+    ///         cap" property rather than catching a fuzzer-level
+    ///         over-budget input (production does NOT enforce `epochCap`
+    ///         inside `recordFillSettlement` — the cap is a view-side
+    ///         gate at step 8d, so an unbounded handler delta could
+    ///         legitimately push the accumulator past `epochCap` without
+    ///         violating any production guarantee). When `epochLength == 0`
+    ///         the rollover branch never fires and the accumulator grows
+    ///         monotonically; the headroom bound keeps that path inside
+    ///         the cap too. Bound l to `uint64.max` to leave the
+    ///         loss-side dynamics unconstrained. Tracks `lastObservedLoss`
+    ///         from the live `_lossState` reading and clears
+    ///         `lastActionWasReset` so invariant 1 / 3 can distinguish a
+    ///         fill from a reset. A replay of the same `hashSeed`
+    ///         triggers `FillAlreadyRecorded`, absorbed by the catch.
     function tryRecordFillSettlement(uint256 d, uint256 l, uint256 hashSeed) external {
-        d = bound(d, 0, type(uint64).max);
+        uint256 hi = _liveHeadroom();
+        if (hi == 0) return; // no budget left this epoch; skip the fill
+        d = bound(d, 0, hi);
         l = bound(l, 0, type(uint64).max);
         bytes32 h = keccak256(abi.encode("fill", hashSeed));
         (uint256 p, uint256 u) = _snapshotBalances();
@@ -308,19 +345,45 @@ contract LossGuardrailHandler is Test {
         ghost_setterCallCount += 1;
     }
 
+    /// @dev Live headroom = `epochCap - netDeployed`, accounting for the
+    ///      lazy mutating rollover inside `_applyFillSettlement` (when
+    ///      the epoch boundary has passed, netDeployed will be reset to
+    ///      0 before the fill is applied, so the full cap is available).
+    ///      Returns 0 if the cap is 0 (handler arm short-circuits) since
+    ///      that's the "cap disabled" semantics — but in that disabled
+    ///      mode invariant 2's `cap != 0` guard skips the check anyway.
+    function _liveHeadroom() internal view returns (uint256) {
+        uint128 cap = vault.epochCap();
+        if (cap == 0) return type(uint128).max; // cap disabled; bound to uint128 max
+        (uint64 startTime, uint64 length, uint128 netDeployed) = vault.epochState();
+        bool rolledOver = length != 0 && block.timestamp >= uint256(startTime) + uint256(length);
+        uint128 effectiveNet = rolledOver ? 0 : netDeployed;
+        if (effectiveNet >= cap) return 0;
+        return uint256(cap - effectiveNet);
+    }
+
     /// @notice Arm 7 — owner-prank `recordFillSettlements` (batched
-    ///         variant). Bound batch size to [1, 8]; build three deterministic
-    ///         arrays seeded by `seed`. Intra-batch deltas use the seed plus
-    ///         the array index so each per-fill hash is unique within the
-    ///         batch (an intra-batch duplicate would trigger
-    ///         `FillAlreadyRecorded`, which the catch absorbs anyway).
+    ///         variant). Bound batch size to [1, 8]; per-fill `d` is
+    ///         bounded so the WHOLE BATCH fits inside the live headroom
+    ///         (`epochCap - netDeployed`, accounting for lazy rollover),
+    ///         keeping invariant 2 testing the structural rollover
+    ///         property. Per-fill hashes are seed-+-index-derived so
+    ///         intra-batch duplicates do not arise (a duplicate would
+    ///         trigger `FillAlreadyRecorded`, which the catch absorbs
+    ///         anyway).
     function tryRecordFillSettlements(uint256 batchSize, uint256 seed) external {
         uint256 n = bound(batchSize, 1, 8);
+        uint256 hi = _liveHeadroom();
+        if (hi == 0) return; // no budget left this epoch; skip the batch
+        // Shrink n so each per-fill bound is at LEAST 1 — without this,
+        // 8 forced-1 fills would overrun a sub-8 headroom by ~7.
+        if (n > hi) n = hi;
+        uint256 perFillHi = hi / n;
         uint256[] memory deltas = new uint256[](n);
         uint256[] memory losses = new uint256[](n);
         bytes32[] memory hashes = new bytes32[](n);
         for (uint256 i = 0; i < n; i++) {
-            deltas[i] = bound(uint256(keccak256(abi.encode("d", seed, i))), 0, type(uint64).max);
+            deltas[i] = bound(uint256(keccak256(abi.encode("d", seed, i))), 0, perFillHi);
             losses[i] = bound(uint256(keccak256(abi.encode("l", seed, i))), 0, type(uint64).max);
             hashes[i] = keccak256(abi.encode("batch-fill", seed, i));
         }
