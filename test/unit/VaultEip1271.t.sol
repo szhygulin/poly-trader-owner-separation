@@ -45,9 +45,6 @@ contract VaultEip1271Test is Test {
     bytes4 internal constant MAGIC = 0x1626ba7e;
     bytes4 internal constant NOT_MAGIC = bytes4(0);
 
-    // Owner-set fee cap used throughout the suite.
-    uint256 internal constant FEE_CAP = 500; // 5%
-
     function setUp() public {
         usdc = new MockERC20();
         pmct = new MockERC20();
@@ -64,27 +61,29 @@ contract VaultEip1271Test is Test {
         // V2 retrofit: PMCT must be configured before setExchange.
         vault.setPmct(address(pmct));
         vault.setExchange(address(exchange));
-        vault.setMaxFeeRateBps(FEE_CAP);
+        // V2 retarget: setMaxFeeRateBps DELETED — V2 Order has no
+        // feeRateBps field, so the vault has no on-order fee-cap check.
         vm.stopPrank();
     }
 
     // ---------- helpers ----------
 
-    /// @dev Builds a default-valid Order for the configured vault.
+    /// @dev Builds a default-valid Order for the configured vault. V2
+    ///      11-field shape (no taker/expiration/nonce/feeRateBps; with
+    ///      timestamp/metadata/builder).
     function _buildOrder() internal view returns (Order memory o) {
         o = Order({
             salt: 1,
             maker: address(vault),
             signer: address(vault),
-            taker: address(0),
             tokenId: YES_ID,
             makerAmount: 1_000_000,
             takerAmount: 2_000_000,
-            expiration: 0,
-            nonce: 0,
-            feeRateBps: 100,
             side: Side.BUY,
             signatureType: SignatureType.POLY_1271,
+            timestamp: 1_700_000_000_000, // ms
+            metadata: bytes32(0),
+            builder: bytes32(0),
             signature: ""
         });
     }
@@ -228,14 +227,12 @@ contract VaultEip1271Test is Test {
         assertEq(ret, NOT_MAGIC, "unwhitelisted tokenId did not reject");
     }
 
-    /// @notice Step 7 — feeRateBps exceeds the owner-set cap (CLOB-04).
-    function test_IsValidSignature_RejectFeeOverCap() public view {
-        Order memory o = _buildOrder();
-        o.feeRateBps = FEE_CAP + 1;
-        (bytes32 h, bytes memory blob) = _signedBlob(o, TK_PRIVKEY);
-        bytes4 ret = vault.isValidSignature(h, blob);
-        assertEq(ret, NOT_MAGIC, "feeRateBps over cap did not reject");
-    }
+    // ---------- Step 7 (fee cap) DELETED in V2 retarget ----------
+    // V2 Order has no `feeRateBps` field; the test
+    // `test_IsValidSignature_RejectFeeOverCap` from the V1 implementation
+    // is gone with the field. The fee-cap defence shifts to off-chain
+    // monitoring (see 04-V2-DELTA.md §9.4). The 9-step scaffolding in
+    // `isValidSignature` keeps a documented gap at step 7.
 
     // ---------- Test 11: trading-key recovery + rotation (CLOB-05) ----------
 
