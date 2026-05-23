@@ -39,8 +39,7 @@ pragma solidity 0.8.24;
 ///         likewise ignored — the adapter derives a fixed binary partition
 ///         `[1, 2]` internally via `CTFHelpers.partition()`
 ///         (CtfCollateralAdapter.sol:173, 186). Callers should pass an empty
-///         `uint256[]` array. The vault's `_binaryPartition()` helper is no
-///         longer load-bearing for the adapter path.
+///         `uint256[]` array.
 ///
 ///         The `redeemPositions` entrypoint takes no `amount` — the adapter
 ///         derives the amount from the caller's outcome-token balances at

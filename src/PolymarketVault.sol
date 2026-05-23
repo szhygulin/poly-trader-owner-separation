@@ -755,8 +755,17 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     function splitPosition(bytes32 conditionId, uint256 amount) external onlyTradingKey nonReentrant {
         if (amount == 0) revert ZeroAmount();
         if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
-        if (amount > collateral.balanceOf(address(this))) revert InsufficientCollateral();
-        conditionalTokens.splitPosition(collateral, bytes32(0), conditionId, _binaryPartition(), amount);
+        if (ctfAdapter == address(0)) revert AdapterNotSet();
+        // V2 retrofit (Wave B): the vault holds PMCT (not raw USDC.e), and the
+        // adapter pulls PMCT to perform the split. The InsufficientCollateral
+        // pre-check stays — it now reads PMCT balance — so the failure mode
+        // is still typed rather than an opaque inner SafeTransferLib revert.
+        if (amount > IERC20(pmct).balanceOf(address(this))) revert InsufficientCollateral();
+        // V2 retrofit (Wave B): route through the adapter instead of calling
+        // the Gnosis CTF directly. The first two args + the partition array
+        // are interface-compatibility shims (adapter uses USDCE / bytes32(0)
+        // / [1,2] internally — verified at CtfCollateralAdapter.sol:61-83).
+        ICtfCollateralAdapter(ctfAdapter).splitPosition(address(0), bytes32(0), conditionId, new uint256[](0), amount);
         emit PositionsSplit(conditionId, amount);
     }
 
@@ -774,7 +783,12 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     function mergePositions(bytes32 conditionId, uint256 amount) external onlyTradingKey nonReentrant {
         if (amount == 0) revert ZeroAmount();
         if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
-        conditionalTokens.mergePositions(collateral, bytes32(0), conditionId, _binaryPartition(), amount);
+        if (ctfAdapter == address(0)) revert AdapterNotSet();
+        // V2 retrofit (Wave B): route through the adapter. The adapter pulls
+        // both outcome tokens (vault granted CTF setApprovalForAll(true) via
+        // setCtfAdapter), merges on the legacy Gnosis CTF, re-wraps the
+        // USDC.e proceeds into PMCT, and ships PMCT back to the vault.
+        ICtfCollateralAdapter(ctfAdapter).mergePositions(address(0), bytes32(0), conditionId, new uint256[](0), amount);
         emit PositionsMerged(conditionId, amount);
     }
 
@@ -807,7 +821,16 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
             if (paused) revert TradingPaused();
             if (!isConditionWhitelisted(conditionId)) revert MarketNotWhitelisted();
         }
-        conditionalTokens.redeemPositions(collateral, bytes32(0), conditionId, _binaryPartition());
+        if (ctfAdapter == address(0)) revert AdapterNotSet();
+        // V2 retrofit (Wave B): route through the adapter. The adapter reads
+        // the vault's outcome-token balances at call time (no amount
+        // argument upstream — verified at CtfCollateralAdapter.sol:117-138),
+        // pulls those tokens via the CTF setApprovalForAll, redeems on the
+        // legacy Gnosis CTF, re-wraps the USDC.e payout into PMCT, and ships
+        // the PMCT back to the vault. Whether the vault redeems for the
+        // owner or the trading key, the receiver is `address(this)` —
+        // structural value-preservation is unchanged.
+        ICtfCollateralAdapter(ctfAdapter).redeemPositions(address(0), bytes32(0), conditionId, new uint256[](0));
         emit PositionsRedeemed(conditionId);
     }
 
@@ -870,21 +893,6 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
         if (exchange == address(0)) revert ExchangeNotSet();
         IExchange(exchange).incrementNonce();
-    }
-
-    /// @notice Builds the binary partition / index-set array `[1, 2]`.
-    /// @dev    The two singleton index sets `0b01` (YES) and `0b10` (NO) that
-    ///         cover the two outcome slots of a binary market. A fixed-size
-    ///         literal `[1, 2]` is a `uint256[2] memory` and does not implicitly
-    ///         convert to the `uint256[] calldata` the CTF expects, so the
-    ///         dynamic array is built explicitly. Used by all three CTF
-    ///         entrypoints — the `partition` for split/merge and the `indexSets`
-    ///         for redeem are the same array for a binary market.
-    /// @return partition The `[1, 2]` index-set array.
-    function _binaryPartition() internal pure returns (uint256[] memory partition) {
-        partition = new uint256[](2);
-        partition[0] = 1;
-        partition[1] = 2;
     }
 
     /// @notice Returns whether a CTF `conditionId` is on the tradeable whitelist.
