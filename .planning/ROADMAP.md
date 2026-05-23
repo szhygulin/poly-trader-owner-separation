@@ -90,7 +90,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. An order whose decoded contents reference a non-whitelisted market, exceed the fee cap, or carry an invalid trading-key ECDSA signature causes `isValidSignature` to return `bytes4(0)`; unit tests cover each rejection path.
   4. The vault can cancel its open orders and increment its Exchange nonce with the vault as the Exchange `msg.sender`; a fork test confirms `cancelOrder` emits the Exchange's `OrderCancelled` event.
   5. The V2 CLOB API non-standard signature blob probe is performed and its result documented; the architecture branch (live validation vs. pre-registration fallback) is resolved before Phase 5 begins.
-**Plans**: TBD
+**Plans**: 3 plans
+- [ ] 04-01-PLAN.md — Wave 1 scaffolding: OrderStructs (verbatim), OrderHashLib (pure library), IExchange (narrow interface) + OrderHashLib offline parity unit tests
+- [ ] 04-02-PLAN.md — Vault EIP-1271: isValidSignature (9-step view) + setExchange (scoped-allowance) + setMaxFeeRateBps + MockExchange + VaultEip1271/VaultExchangeConfig unit suites
+- [ ] 04-03-PLAN.md — cancelOrders/incrementNonce passthrough + Polygon-fork OrderHashParity test + WTHD-03 enumeration extension (4 new mutators)
 
 ### Phase 5: Loss Guardrails
 **Goal**: Economic loss from in-whitelist collusion is bounded — every CLOB order is checked against a price band, a per-epoch net-USDC-deployed cap, and a realized-loss circuit breaker that auto-pauses trading.
@@ -137,7 +140,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
-| 4. EIP-1271 CLOB Order Validation | 0/TBD | Not started | - |
+| 4. EIP-1271 CLOB Order Validation | 0/3 | Not started | - |
 | 5. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
