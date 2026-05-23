@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 last_updated: "2026-05-23T08:22:28.819Z"
-last_activity: 2026-05-23
+last_activity: 2026-05-23 -- Completed quick task 260523-qmw -- lock latency + immutability stance, kill REGR-01, document trader-side scope boundary
 progress:
   total_phases: 7
   completed_phases: 5
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 Phase: 05 (settlement-mechanics-spike) — EXECUTING
 Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-05-23
+Last activity: 2026-05-23 -- Completed quick task 260523-qmw: lock latency + immutability stance, kill REGR-01, document trader-side scope boundary
 
 Progress: [██████████] 100%
 
@@ -108,6 +108,12 @@ None yet.
 - [Phase 4]: V2 CLOB API non-standard signature blob tolerance is undocumented (MEDIUM confidence). The probe gates whether live validation or the pre-registration fallback (REGR-01) is the primary path — must be resolved before Phase 5.
 - [Phase 4]: USDC native vs. bridged (USDC.e) address on Polygon must be verified at deploy time; DEPL-02 owner-configurable addresses accommodate either.
 - [Phase 5]: Guardrail counter atomicity in batch `matchOrders` settlements must be fork-tested before the circuit breaker is relied upon.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 260523-qmw | Lock latency + immutability stance, kill REGR-01, document trader-side scope boundary in PROJECT.md | 2026-05-23 | 1b00b28 | [260523-qmw-lock-latency-immutability-stance-kill-re](./quick/260523-qmw-lock-latency-immutability-stance-kill-re/) |
 
 ## Deferred Items
 

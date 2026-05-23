@@ -49,6 +49,9 @@ guarantee — not a policy, not a trusted off-chain component.
 - Upgradeable contract logic — immutable by design; the owner can always exit and migrate, so an upgrade slot is pure added attack surface
 - Legacy Polymarket AMM (FixedProductMarketMaker) — deprecated and illiquid
 - Non-Polygon chains — Polymarket is Polygon-only
+- Polymarket API onboarding (KYB/KYC, account provisioning, deposit-wallet registration) — trader's responsibility
+- Signer infrastructure (HSM/KMS selection, key custody, co-location, latency engineering) — trader's responsibility; the contract verifies whichever signature the trading key produces
+- Off-chain bot logic (order generation, signal pipeline, market-data feeds, monitoring) — trader's responsibility
 
 ## Context
 
@@ -67,12 +70,13 @@ it is both `maker` and `signer` on every order. At settlement the Exchange calls
 
 **The EIP-1271 limitation and the fix.** `isValidSignature` receives only a
 32-byte order hash, not the order contents. The vault therefore validates the
-*full* order — market in whitelist, price in band, fee capped — either (A) live,
-with the order contents carried inside the order's `signature` field and decoded
-during validation, or (B) via on-chain pre-registration of validated order
-hashes. Both are fully on-chain and trustless. v1 targets (A) with (B) as a
-fallback; the choice depends on whether Polymarket's V2 CLOB API accepts a
-non-standard signature blob — an undocumented behavior to be probed early.
+*full* order — market in whitelist, price in band, fee capped — live, with the
+order contents carried inside the order's `signature` field and decoded during
+validation. This is fully on-chain and trustless. Pre-registration of validated
+order hashes was considered as a fallback but ruled out: per-order on-chain
+writes cannot fit the <200ms sign→book-ack budget. Live validation is the only
+path. Acceptance of the carried-order-contents signature blob by Polymarket's V2
+CLOB off-chain API is a trader-side prerequisite (see Open Risks).
 
 **Why withdrawal/trading separation holds structurally.** The vault has no
 asset-to-arbitrary-address function callable by the trading key, and no generic
@@ -99,21 +103,30 @@ full power including withdrawal — so this vault is genuinely new.
 - **Security**: a funds-custody contract — immutable logic, narrow typed trading-key entrypoints, no generic external call, allowances scoped to Polymarket contracts only
 - **Dependency**: contract-wallet (`POLY_1271`) CLOB trading requires Polymarket's V2 CLOB API and a "deposit wallet" onboarding flow — must be probed against the live API
 - **Environment**: subagent web access is denied in this environment; domain research was performed by the orchestrator directly against cloned Polymarket source
-- **Trader profile**: active but not HFT (hundreds-to-thousands of orders/day, frequent re-pricing) — favors live validation over per-batch on-chain registration
+- **Latency budget (trader-side, contract-impacting)**: trader operates under a <200ms sign→book-ack budget. The contract is designed so verification is a single staticcall pure view, keeping the contract-side latency contribution under 1ms. Signer architecture (HSM, in-memory PK, etc.) is the trader's choice.
+- **Trader profile**: hundreds-to-thousands of orders/day with frequent re-pricing — live validation (no per-batch on-chain registration) is the only viable path within the latency budget.
 
 ## Key Decisions
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Off-chain orders validated by live on-chain validation (pre-registration as fallback) | Both are trustless; live validation gives zero-latency placement for an active trader. Fallback decided by a V2 API probe | — Pending |
-| Custom, immutable purpose-built Solidity vault | POLY_1271 + EIP-712 order-hash + market/price validation logic is too specific for Safe/Zodiac or ERC-4337 to host cleanly | — Pending |
+| Live on-chain validation only (no pre-registration fallback) | Pre-registration cannot fit the <200ms latency budget; live validation is the sole path. CLOB-filter acceptance is a trader-side prerequisite (see Open Risks). | — Decided 2026-05-23 |
+| Custom, immutable purpose-built Solidity vault | POLY_1271 + EIP-712 order-hash + market/price validation logic is too specific for Safe/Zodiac or ERC-4337 to host cleanly | — Decided: immutable, parametrized via owner setters only, never upgradable |
 | Owner explicitly whitelists each market (conditionId) | Strongest defense against attacker-created "shady" markets | — Pending |
 | v1 scope = binary CLOB + CTF redeem/split/merge | Covers the core use case; multi-outcome (NegRisk) deferred | — Pending |
 | Loss guardrails = whitelist + price band + fee cap + per-epoch net-USDC cap + realized-loss circuit breaker | Oracle-free, low-maintenance bound on collusion loss | — Pending |
-| Immutable logic; integration addresses owner-configurable | Smallest attack surface; owner can exit/migrate if a bug is found; Polymarket may redeploy Exchanges | — Pending |
+| Immutable logic; integration addresses owner-configurable | Smallest attack surface; owner can exit/migrate if a bug is found; Polymarket may redeploy Exchanges | — Decided 2026-05-23: confirmed; bug → drain + redeploy + re-onboard; no UUPS |
 | No on-chain trader payout, ever | Keeps the "trader can't withdraw" guarantee absolute | — Pending |
 | One vault per owner, deployed via a minimal factory | Isolation — one bug cannot drain multiple owners | — Pending |
 | The trading key acts only through narrow typed entrypoints (no generic call) | Makes "can't leak funds" airtight | — Pending |
+| Signer architecture (trader-side requirement) | Sub-200ms total sign→book-ack budget rules out cloud-MPC custodians like Turnkey (200-400ms); trader picks in-memory hardened PK or sub-50ms HSM/KMS in the CLOB's region | — Trader-side; documented as Open Risk |
+
+## Open Risks
+
+Risks the contract design does not eliminate, borne by the eventual operator:
+
+- **CLOB maker-allowlist (untested).** Polymarket's V2 CLOB off-chain API may reject signed orders from any non-Polymarket-deployed contract regardless of correct EIP-1271 implementation. The contract's EIP-1271 surface is byte-correct against the cloned V2 Exchange source (`/tmp/poly-research/ctf-exchange-v2/`), but acceptance by the off-chain API is unverified. The trader must probe this against a deployed vault instance before committing capital. If rejected, the EIP-1271 maker plumbing (Phase 4) and the Phase 5 / 5.1 loss guardrails for CLOB activity become dead surface; the contract remains correct for CTF set arb, redemption, and custody.
+- **Bounded value leak via bad-priced trades within whitelisted markets.** A malicious trading key colluding with a CLOB counterparty can leak bounded value via off-price fills. Price band + per-epoch net-PMCT cap + realized-loss circuit breaker (Phase 5.1) bound this loss; the contract cannot know fair prices on unresolved markets, so this is a residual risk, not eliminated. The "trader can never withdraw" guarantee holds unconditionally regardless.
 
 ## Evolution
 
@@ -133,4 +146,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-05-22 after initialization*
+*Last updated: 2026-05-23 after Phase 5 closure + strategy clarification*
