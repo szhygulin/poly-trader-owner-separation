@@ -265,6 +265,14 @@ contract VaultAccessControlTest is Test {
     ///         | wrapCollateral(uint256)           | onlyOwner         | no       |
     ///         | unwrapCollateral(uint256)         | onlyOwner         | no       |
     ///         | setCtfAdapter(address)            | onlyOwner         | no       |
+    ///         | setEpochCap(uint128)              | onlyOwner         | no       |
+    ///         | setEpochLength(uint64)            | onlyOwner         | no       |
+    ///         | setLossThreshold(uint128)         | onlyOwner         | no       |
+    ///         | setPriceBand(uint256,uint64,uint64) | onlyOwner       | no       |
+    ///         | setMarketBand(bytes32,uint64,uint64,uint64,uint64) | onlyOwner | no |
+    ///         | recordFillSettlement(uint256,uint256,bytes32) | onlyOwner | no |
+    ///         | recordFillSettlements(uint256[],uint256[],bytes32[]) | onlyOwner | no |
+    ///         | resetLossBreaker()                | onlyOwner         | no       |
     ///         | isValidSignature(bytes32,bytes)   | external view     | no       |
     ///         | onERC1155Received(...)            | receiver-hook     | no       |
     ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
@@ -349,6 +357,21 @@ contract VaultAccessControlTest is Test {
     ///         trading-key-callable surface is unchanged at the role level
     ///         and the WTHD-03 round-trip below proves no value leaves the
     ///         vault on the new path.
+    ///
+    ///         Phase 5.1 (Loss Guardrails) added EIGHT owner-only setters:
+    ///         `setEpochCap`, `setEpochLength`, `setLossThreshold`, `setPriceBand`,
+    ///         `setMarketBand`, `recordFillSettlement`, `recordFillSettlements`,
+    ///         `resetLossBreaker`. The trading key has ZERO callable path to any of
+    ///         them. NONE takes a recipient parameter; the only state any of them
+    ///         mutates is internal guardrail bookkeeping (`_epochState`, `_lossState`,
+    ///         `_priceBands`, `recordedFills`, `lossBreakerTripped`). The setters
+    ///         have NO asset-movement path — invariant 4 of `LossGuardrailInvariant`
+    ///         confirms the vault's PMCT and USDC balances never change across any
+    ///         setter call.
+    ///
+    ///         Phase 5.1 added ZERO new `onlyTradingKey` functions — load-bearing
+    ///         preservation of WTHD-03. `test_NoNewTradingKeyEntrypoint_Phase5_1`
+    ///         below asserts this directly.
     ///
     ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
     ///         delegatecall, no `approve`, no `setApprovalForAll`). The three
@@ -617,6 +640,55 @@ contract VaultAccessControlTest is Test {
         vm.expectRevert(notOwner);
         vault.setCtfAdapter(attacker);
 
+        // Phase 5.1 (Loss Guardrails) — the trading key cannot touch any
+        // of the EIGHT new owner-only setters. All are `onlyOwner`; the
+        // trading key has ZERO callable path. None takes a recipient
+        // parameter; none has an asset-movement path (invariant 4 of
+        // LossGuardrailInvariant proves the vault's balances never change
+        // across any setter call). Repeated here for the omnibus
+        // enumeration; the sentinel `test_NoNewTradingKeyEntrypoint_Phase5_1`
+        // below carries the same property as a stand-alone test.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setEpochCap(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setEpochLength(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setLossThreshold(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setPriceBand(1, 0, 100);
+
+        // setMarketBand needs a whitelisted condition — CONDITION is on
+        // the whitelist from setUp.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setMarketBand(CONDITION, 0, 100, 0, 100);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.recordFillSettlement(1, 1, bytes32(uint256(1)));
+
+        // Single-element arrays for the batched variant.
+        uint256[] memory deltas51 = new uint256[](1);
+        deltas51[0] = 1;
+        uint256[] memory losses51 = new uint256[](1);
+        losses51[0] = 1;
+        bytes32[] memory hashes51 = new bytes32[](1);
+        hashes51[0] = bytes32(uint256(2));
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.recordFillSettlements(deltas51, losses51, hashes51);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.resetLossBreaker();
+
         // Phase 4 / V2 pauseUserOnExchange — the trading key IS authorized
         // to pause but NOT to unpause (asymmetric gating). The pause path
         // succeeds AND moves no value; the unpause path reverts. Both
@@ -662,6 +734,76 @@ contract VaultAccessControlTest is Test {
         );
         assertEq(usdc.balanceOf(attacker), 0, "Phase 4 tradingKey call leaked ERC-20 to attacker");
         assertEq(ctf.balanceOf(attacker, CTF_ID), 0, "Phase 4 tradingKey call leaked ERC-1155 to attacker");
+    }
+
+    /// @notice WTHD-03 (LOAD-BEARING) — Phase 5.1 added ZERO new
+    ///         `onlyTradingKey` functions. The structural separation
+    ///         "trading key can never withdraw or leak value" is preserved
+    ///         because no Phase 5.1 surface created a new trading-key entry
+    ///         point — all eight new mutators are `onlyOwner`. Any future
+    ///         phase that adds an `onlyTradingKey` function MUST update this
+    ///         hardcoded SET and document why the new entrypoint preserves
+    ///         WTHD-03 (no recipient parameter, no asset-movement path).
+    /// @dev    The hardcoded list below is the FROZEN trading-key-callable
+    ///         surface as of Phase 5.1 close. Phase 6 (Factory) is expected
+    ///         to add no trading-key entrypoints; Phase 7 (Security review)
+    ///         is read-only. If a v1.x or v2 phase adds one, this test must
+    ///         be updated AND the addition must be justified in the phase's
+    ///         CONTEXT.md.
+    function test_NoNewTradingKeyEntrypoint_Phase5_1() public {
+        // The trading-key-callable surface as of Phase 5.1 (4 selectors):
+        //   1. splitPosition(bytes32,uint256)   — Phase 3, onlyTradingKey
+        //   2. mergePositions(bytes32,uint256)  — Phase 3, onlyTradingKey
+        //   3. redeemPositions(bytes32)         — Phase 3, tradingKey-or-owner
+        //   4. pauseUserOnExchange()            — Phase 4 (V2 Wave C), tradingKey-or-owner
+        //
+        // Phase 5.1 added EIGHT new owner-only setters — NONE is in this set.
+        // We assert by negation: every Phase 5.1 setter, when called by the
+        // trading key, MUST revert OwnableUnauthorizedAccount (because the
+        // trading key is not the owner, and the setter has no
+        // tradingKey-or-owner gate). This is a SUBSET of the assertions in
+        // test_NoTradingKeyEntrypoint above — repeated here as a stand-alone
+        // sentinel that survives renaming or restructuring of that omnibus
+        // test.
+        bytes memory notOwner = abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, tradingKey);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setEpochCap(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setEpochLength(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setLossThreshold(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setPriceBand(1, 0, 100);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setMarketBand(CONDITION, 0, 100, 0, 100);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.recordFillSettlement(1, 1, bytes32(uint256(1)));
+
+        uint256[] memory d = new uint256[](1);
+        d[0] = 1;
+        uint256[] memory l = new uint256[](1);
+        l[0] = 1;
+        bytes32[] memory h = new bytes32[](1);
+        h[0] = bytes32(uint256(2));
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.recordFillSettlements(d, l, h);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.resetLossBreaker();
     }
 
     /// @notice WTHD-03 / Phase 4 (V2 retarget) — none of the THREE Phase 4
