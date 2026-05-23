@@ -480,6 +480,15 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///                        `address(0)`, which clears the integration.
     function setCollateral(address newCollateral) external onlyOwner {
         address oldCollateral = address(collateral);
+        // Revoke OLD collateral's CTF allowance FIRST — revoke-then-grant
+        // precedent (same shape `setConditionalTokens` already uses on its
+        // own slot). Without this revoke, rotating from collateral A to
+        // collateral B would leave the CTF holding a stale max allowance to
+        // A — a Phase 1 carry-over made more visible by the V2 retrofit's
+        // other setters all following the pattern correctly.
+        if (oldCollateral != address(0) && address(conditionalTokens) != address(0)) {
+            IERC20(oldCollateral).forceApprove(address(conditionalTokens), 0);
+        }
         collateral = IERC20(newCollateral);
         if (newCollateral != address(0) && address(conditionalTokens) != address(0)) {
             IERC20(newCollateral).forceApprove(address(conditionalTokens), type(uint256).max);

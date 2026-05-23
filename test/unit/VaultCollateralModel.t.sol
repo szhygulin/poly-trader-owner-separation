@@ -564,6 +564,40 @@ contract VaultCollateralModelTest is Test {
         assertEq(vault.pmct(), address(0), "PMCT not cleared after every downstream was unwired");
     }
 
+    // ---------- setCollateral revoke-then-grant (review LOW) ----------
+
+    /// @notice setCollateral rotation — the OLD collateral's max allowance
+    ///         to the configured CTF is revoked FIRST (mirrors the
+    ///         `setConditionalTokens` revoke-then-grant precedent already
+    ///         applied on the other slot). Phase-1-era carry-over made
+    ///         visible by the V2 retrofit's other setters.
+    function test_SetCollateral_RevokesOldAllowance() public {
+        // pmct2 plays the second-underlying role here — it is a MockERC20.
+        // setCollateral does not care what token sits in the slot.
+        vm.startPrank(owner);
+        vault.setConditionalTokens(address(ctf));
+        vault.setCollateral(address(usdc));
+        assertEq(
+            usdc.allowance(address(vault), address(ctf)),
+            type(uint256).max,
+            "first collateral did not receive max CTF allowance"
+        );
+
+        vault.setCollateral(address(pmct2));
+        vm.stopPrank();
+
+        assertEq(
+            usdc.allowance(address(vault), address(ctf)),
+            0,
+            "OLD collateral allowance to CTF not revoked on setCollateral rotation"
+        );
+        assertEq(
+            pmct2.allowance(address(vault), address(ctf)),
+            type(uint256).max,
+            "NEW collateral allowance to CTF not granted on setCollateral rotation"
+        );
+    }
+
     /// @notice setPmct rotation — with only ONE downstream wired the setter
     ///         only touches that downstream's allowance (no spurious zeroing
     ///         or granting on unwired slots, which would cost gas and obscure
