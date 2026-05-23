@@ -1023,10 +1023,18 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
 
         // Step 5: trading-key authorisation (CLOB-05). Zero-check FIRST
         // (T-04-05 / Pitfall 5) so a revoked role cannot validate via
-        // malformed sigs that recover to address(0).
+        // malformed sigs that recover to address(0). `ECDSA.tryRecover`
+        // (NOT `recover`) is used so a malformed signature returns a
+        // typed `RecoverError` instead of reverting — preserves the
+        // NatSpec contract that every rejection path returns `bytes4(0)`
+        // (a `recover` revert would propagate out of this `view` call,
+        // and although the Exchange's outer `SignatureCheckerLib`
+        // catches it, the canonical EIP-1271 contract is to RETURN
+        // non-magic, not to revert).
         address tk = tradingKey;
         if (tk == address(0)) return bytes4(0);
-        if (ECDSA.recover(hash, tradingKeySig) != tk) return bytes4(0);
+        (address recovered, ECDSA.RecoverError err,) = ECDSA.tryRecover(hash, tradingKeySig);
+        if (err != ECDSA.RecoverError.NoError || recovered != tk) return bytes4(0);
 
         // Step 6: market whitelist (CLOB-02). Re-uses the Phase 2 reverse index.
         if (!isTokenWhitelisted(order.tokenId)) return bytes4(0);

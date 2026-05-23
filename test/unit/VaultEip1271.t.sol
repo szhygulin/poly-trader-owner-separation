@@ -193,29 +193,26 @@ contract VaultEip1271Test is Test {
         assertEq(ret, NOT_MAGIC, "wrong trading-key sig did not reject");
     }
 
-    /// @notice Step 5 — malformed 65-byte sig (all zeros). ECDSA.recover
-    ///         either reverts (caught by the Exchange's outer SigChecker) or
-    ///         returns address(0) — both are non-magic at the vault level.
+    /// @notice Step 5 — malformed 65-byte sig (all zeros). Under V2 hardening
+    ///         the vault uses `ECDSA.tryRecover`, so a malformed sig returns
+    ///         a `RecoverError` instead of reverting. The contract is now
+    ///         tight: every rejection path returns `bytes4(0)` (NOT_MAGIC) —
+    ///         no revert-fallback branch is acceptable behaviour.
     function test_IsValidSignature_RejectMalformedTradingKeySig() public view {
         Order memory o = _buildOrder();
         bytes32 h = OrderHashLib.hashOrder(o, address(exchange), block.chainid);
-        // 65 zero bytes — v=0 is invalid; OZ ECDSA reverts on invalid v.
+        // 65 zero bytes — v=0 is invalid; tryRecover returns
+        // (address(0), InvalidSignature, …) without reverting.
         bytes memory garbage = new bytes(65);
         bytes memory blob = abi.encode(o, garbage);
 
-        // The call may revert (OZ ECDSA on bad v) or return NOT_MAGIC. Use
-        // staticcall to handle both — same as the Exchange's outer
-        // SigChecker would.
+        // Staticcall MUST succeed (no revert) and return NOT_MAGIC — the
+        // bytes4(0) contract is now unconditional.
         (bool ok, bytes memory ret) =
             address(vault).staticcall(abi.encodeCall(IERC1271.isValidSignature, (h, blob)));
-        if (ok) {
-            bytes4 magic = abi.decode(ret, (bytes4));
-            assertEq(magic, NOT_MAGIC, "malformed sig was accepted");
-        } else {
-            // Revert is acceptable EIP-1271 behavior — the Exchange's outer
-            // SignatureCheckerLib catches reverts and returns false.
-            assertTrue(true);
-        }
+        assertTrue(ok, "isValidSignature reverted on malformed sig - tryRecover contract broken");
+        bytes4 magic = abi.decode(ret, (bytes4));
+        assertEq(magic, NOT_MAGIC, "malformed sig was accepted");
     }
 
     /// @notice Step 6 — order tokenId is not on the whitelist (CLOB-02).
