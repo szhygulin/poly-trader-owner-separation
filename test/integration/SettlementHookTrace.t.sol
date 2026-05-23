@@ -150,6 +150,34 @@ contract SettlementHookTraceTest is Test {
     // TODO: orchestrator-pin POLYGON_V2_OPERATOR (cast call $EX "isOperator(address)" $CANDIDATE)
     address constant POLYGON_V2_OPERATOR = address(0);
 
+    /// @notice Orchestrator-pinned Polygon address with >= 100 USDC.e at the
+    ///         fork block. Used by `_fundOutcomeTokens` to mint outcome
+    ///         tokens via real CTF `splitPosition` (per RESEARCH.md §"Pre-
+    ///         funding outcome tokens via real CTF interaction" lines 420-443).
+    ///         Examples: Aave V3 USDC.e aggregator, high-volume CEX hot
+    ///         wallet. If still `address(0)` at orchestrator-run time, the
+    ///         `vm.startPrank(POLYGON_USDCE_WHALE)` + USDC.e approve in
+    ///         `_fundOutcomeTokens` reverts because the whale has zero
+    ///         USDC.e balance — the intended fail-loud signal.
+    // TODO: orchestrator-pin POLYGON_USDCE_WHALE (a Polygon address with ≥ 100 USDC.e at the fork block — e.g. an Aave V3 collateral aggregator or a high-volume CEX hot wallet)
+    address constant POLYGON_USDCE_WHALE = address(0);
+
+    /// @notice Counterparty EOA used as the taker in BUY/SELL fill tests.
+    ///         Derived from `CP_PRIVKEY` so the EOA signature path
+    ///         (`SignatureType.EOA`) can be exercised end-to-end.
+    address internal counterparty;
+
+    /// @notice Pre-derived `keccak256("OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)")`
+    ///         topic-0. Source signature string from
+    ///         `/tmp/poly-research/ctf-exchange-v2/src/exchange/mixins/Events.sol:28-39`
+    ///         — 8 fields: (bytes32 orderHash, address maker, address taker,
+    ///         uint256 makerAssetId, uint256 takerAssetId, uint256 makerAmountFilled,
+    ///         uint256 takerAmountFilled, uint256 fee). The first three
+    ///         (orderHash, maker, taker) are indexed; `topics[2]` carries
+    ///         the maker address as `bytes32(uint256(uint160(maker)))`.
+    bytes32 internal constant ORDER_FILLED_TOPIC0 =
+        keccak256("OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)");
+
     /// @notice Deterministic trading-key private key. Matches the unit-suite
     ///         constant (`test/unit/VaultEip1271.t.sol:35-36`) so the
     ///         `_signedBlob` helper here is byte-identical to the unit-suite
@@ -199,6 +227,10 @@ contract SettlementHookTraceTest is Test {
         // Derive the trading-key address from the deterministic PK so the
         // test can sign orders as the trading key.
         tradingKey = vm.addr(TK_PRIVKEY);
+
+        // Counterparty EOA — derived from CP_PRIVKEY so the EOA signature
+        // path in the taker order can be exercised end-to-end via `vm.sign`.
+        counterparty = vm.addr(CP_PRIVKEY);
 
         // Deploy the instrumented vault subclass. Production semantics are
         // preserved via super-delegation in the hook override (see
@@ -320,6 +352,98 @@ contract SettlementHookTraceTest is Test {
         post = _snapshot(address(vault), testYesId, testNoId);
     }
 
+    /// @notice Compute the solady ERC-20 balance slot for `who` on the PMCT
+    ///         contract. PMCT is a solady ERC-20 with `_BALANCE_SLOT_SEED =
+    ///         0x87a211a2` (verified at `lib/solady/src/tokens/ERC20.sol:81`).
+    ///         Solady's `balanceOf` (line 155-158) computes the slot via:
+    ///           mstore(0x0c, _BALANCE_SLOT_SEED)
+    ///           mstore(0x00, owner)
+    ///           let balanceSlot := keccak256(0x0c, 0x20)
+    ///         The hash input is 32 bytes from offset 0x0c: 20 bytes of
+    ///         `owner` (the second mstore overwrites positions 0x0c..0x20)
+    ///         followed by 12 bytes whose lower 4 bytes carry the seed.
+    ///         This helper replicates that exact derivation in assembly so a
+    ///         compiler / Solidity-level paraphrase cannot drift from the
+    ///         on-chain storage layout.
+    function _calcBalanceSlot(address who) internal pure returns (bytes32 slot) {
+        assembly {
+            mstore(0x0c, 0x87a211a2)
+            mstore(0x00, who)
+            slot := keccak256(0x0c, 0x20)
+        }
+    }
+
+    /// @notice Pre-fund `who` with `amount` of PMCT on the live PMCT
+    ///         contract. The vault has no `WRAPPER_ROLE` on PMCT's onramp
+    ///         (`CollateralOnramp.wrap` is `onlyRoles(WRAPPER_ROLE)`-gated
+    ///         per `CollateralToken.sol:156-173`), so the canonical fork-test
+    ///         funding path is `vm.store` against solady's verified balance
+    ///         slot derivation. The path selection is PINNED (W-2 guard):
+    ///         this implementation uses `vm.store` directly — the `deal`
+    ///         heuristic in forge-std relies on undocumented detection of
+    ///         the underlying ERC-20 storage layout and would silently
+    ///         no-op on layouts it doesn't recognise; `vm.store` against
+    ///         `_calcBalanceSlot` is derived from the cloned solady source
+    ///         and is therefore the load-bearing-deterministic choice.
+    ///
+    ///         The round-trip assertion below guards against a future
+    ///         solady storage-layout bump silently breaking the slot
+    ///         derivation: if PMCT's `balanceOf(who)` does NOT return
+    ///         `amount` immediately after the store, the test fails with a
+    ///         diagnostic naming the broken assumption.
+    function _fundPmct(address who, uint256 amount) internal {
+        // _fundPmct path: vm.store — deal() did not match solady's storage layout; using _calcBalanceSlot derived from lib/solady/src/tokens/ERC20.sol _BALANCE_SLOT_SEED.
+        vm.store(POLYGON_PMCT, _calcBalanceSlot(who), bytes32(amount));
+        assertEq(
+            IERC20(POLYGON_PMCT).balanceOf(who),
+            amount,
+            "_fundPmct: vm.store fallback round-trip failed - solady _BALANCE_SLOT_SEED derivation incorrect"
+        );
+    }
+
+    /// @notice Pre-fund `recipient` with `amount` of EACH outcome token
+    ///         (YES + NO at `testYesId` / `testNoId`) by impersonating
+    ///         `POLYGON_USDCE_WHALE`, approving the legacy Gnosis CTF for
+    ///         USDC.e, calling `splitPosition([1, 2])` to mint a full
+    ///         outcome set to the whale, then `safeTransferFrom`-ing both
+    ///         outcome tokens to `recipient`. Pattern from RESEARCH.md
+    ///         §"Pre-funding outcome tokens via real CTF interaction" lines
+    ///         420-443. Uses real CTF interactions so the resulting tokens
+    ///         are mint-backed — the vault's hook fires the same way it
+    ///         would in production on `matchOrders` settlement.
+    function _fundOutcomeTokens(address recipient, bytes32 conditionId, uint256 amount) internal {
+        vm.startPrank(POLYGON_USDCE_WHALE);
+        IERC20(POLYGON_USDCE).approve(POLYGON_CTF, amount);
+        uint256[] memory partition = new uint256[](2);
+        partition[0] = 1;
+        partition[1] = 2;
+        IConditionalTokens(POLYGON_CTF).splitPosition(POLYGON_USDCE, bytes32(0), conditionId, partition, amount);
+        IERC1155(POLYGON_CTF).safeTransferFrom(POLYGON_USDCE_WHALE, recipient, testYesId, amount, "");
+        IERC1155(POLYGON_CTF).safeTransferFrom(POLYGON_USDCE_WHALE, recipient, testNoId, amount, "");
+        vm.stopPrank();
+    }
+
+    /// @notice Scan `logs` for an `OrderFilled` event with `topics[2] ==
+    ///         maker` (the indexed maker address). Returns the first match.
+    ///         Topic-0 source verified at
+    ///         `/tmp/poly-research/ctf-exchange-v2/src/exchange/mixins/Events.sol:28-39`.
+    function _findOrderFilledForMaker(Vm.Log[] memory logs, address maker)
+        internal
+        pure
+        returns (bool found, uint256 idx)
+    {
+        bytes32 makerTopic = bytes32(uint256(uint160(maker)));
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (
+                logs[i].topics.length >= 3 && logs[i].topics[0] == ORDER_FILLED_TOPIC0
+                    && logs[i].topics[2] == makerTopic
+            ) {
+                return (true, i);
+            }
+        }
+        return (false, 0);
+    }
+
     // ---------- canonical tests (bodies filled in Task 2 / Task 3) ----------
 
     /// @notice BUY-side fill from the vault as POLY_1271 maker. Asserts the
@@ -327,11 +451,72 @@ contract SettlementHookTraceTest is Test {
     ///         outcome-token leg routes through the vault as recipient),
     ///         outcome balance increased, PMCT balance decreased, and an
     ///         `OrderFilled` event with maker == vault was emitted. Cite
-    ///         RESEARCH.md §"Pattern 1" + Trading.sol:482-506 for the
-    ///         buy-side hook.
+    ///         RESEARCH.md §"Pattern 1" + `Trading.sol:482-506`
+    ///         (`_distributeBuyMakerProceeds` — fires the hook on the
+    ///         buy-side maker).
     function test_BuyFill_FiresHookOnce() public {
-        // Body filled in Task 2
-        vm.skip(true);
+        // Pre-fund vault with PMCT (100 PMCT at 6 decimals); counterparty
+        // gets outcome tokens via real CTF splitPosition.
+        _fundPmct(address(vault), 100_000_000);
+        _fundOutcomeTokens(counterparty, testConditionId, 10_000_000);
+
+        // Counterparty must approve the V2 Exchange to pull its outcome
+        // tokens during settlement.
+        vm.prank(counterparty);
+        IERC1155(POLYGON_CTF).setApprovalForAll(POLYGON_CTF_EXCHANGE, true);
+
+        // Vault BUY maker order — pays 10 PMCT to receive 5 outcome tokens.
+        Order memory makerO = _buildOrder(Side.BUY, testYesId, 10_000_000, 5_000_000);
+        (, bytes memory makerBlob) = _signedBlob(makerO, TK_PRIVKEY);
+        makerO.signature = makerBlob;
+
+        // Counterparty SELL taker — mirror image: sells 5 outcome tokens for
+        // 10 PMCT. EOA-signed; signer == maker == counterparty.
+        require(counterparty == vm.addr(CP_PRIVKEY), "counterparty != vm.addr(CP_PRIVKEY) - test setup broken");
+        Order memory takerO = Order({
+            salt: 2,
+            maker: counterparty,
+            signer: counterparty,
+            tokenId: testYesId,
+            makerAmount: 5_000_000,
+            takerAmount: 10_000_000,
+            side: Side.SELL,
+            signatureType: SignatureType.EOA,
+            timestamp: 1_700_000_000_000,
+            metadata: bytes32(0),
+            builder: bytes32(0),
+            signature: ""
+        });
+        bytes32 takerHash = OrderHashLib.hashOrder(takerO, POLYGON_CTF_EXCHANGE, POLYGON_CHAIN_ID);
+        (uint8 vT, bytes32 rT, bytes32 sT) = vm.sign(CP_PRIVKEY, takerHash);
+        takerO.signature = abi.encodePacked(rT, sT, vT);
+
+        Order[] memory makerOs = new Order[](1);
+        makerOs[0] = makerO;
+        uint256[] memory makerFillAmounts = new uint256[](1);
+        makerFillAmounts[0] = 5_000_000;
+        uint256[] memory makerFeeAmounts = new uint256[](1);
+        makerFeeAmounts[0] = 0;
+
+        (Vm.Log[] memory logs, VaultBalances memory pre, VaultBalances memory post) =
+            _triggerMatchAndCapture(testConditionId, takerO, makerOs, 5_000_000, makerFillAmounts, 0, makerFeeAmounts);
+
+        // Load-bearing hook-count assertion (asymmetry verdict, BUY side).
+        assertEq(vault.hookCallCount(), 1, "BUY fill did not fire exactly one onERC1155Received callback - asymmetry verdict broken on buy side");
+
+        // Cross-check hook arguments — the recorded call must carry the
+        // YES token id and a non-zero amount.
+        (, , uint256 id, uint256 amt) = vault.hookCalls(0);
+        assertEq(id, testYesId, "hook fired with wrong tokenId");
+        assertGt(amt, 0, "hook fired with zero amount");
+
+        // Balance-delta cross-check.
+        assertGt(post.outcomeYes, pre.outcomeYes, "BUY fill did not increase vault outcome-token balance");
+        assertLt(post.pmct, pre.pmct, "BUY fill did not decrease vault PMCT balance");
+
+        // OrderFilled-event universality cross-check.
+        (bool found,) = _findOrderFilledForMaker(logs, address(vault));
+        assertTrue(found, "OrderFilled event missing for vault as maker - universal-signal claim broken on buy side");
     }
 
     /// @notice SELL-side fill — THE LOAD-BEARING TEST. Asserts the vault's
@@ -340,10 +525,69 @@ contract SettlementHookTraceTest is Test {
     ///         (not recipient) on the outcome-token leg, so no
     ///         `onERC1155Received` fires. A hook-based Phase 5.1 counter
     ///         would miss every vault sell. Cite RESEARCH.md §"Pattern 2"
-    ///         + Trading.sol:508-537 + AssetOperations.sol:30-34.
+    ///         + `Trading.sol:508-537` (`_distributeSellMakerProceeds` —
+    ///         pushes PMCT to maker, no hook) + `AssetOperations.sol:30-34`
+    ///         (PMCT transfer via solady SafeTransferLib, recipient-hook-free).
     function test_SellFill_FiresNoHook() public {
-        // Body filled in Task 2
-        vm.skip(true);
+        // Pre-fund vault with outcome tokens (not PMCT); counterparty gets
+        // PMCT. The vault's setExchange already granted
+        // `setApprovalForAll(exchange, true)` on the CTF
+        // (`src/PolymarketVault.sol:546`) so no additional approval is needed
+        // for the vault to release its outcome tokens during settlement.
+        _fundOutcomeTokens(address(vault), testConditionId, 10_000_000);
+        _fundPmct(counterparty, 100_000_000);
+
+        // Counterparty approves the V2 Exchange for PMCT spending.
+        vm.prank(counterparty);
+        IERC20(POLYGON_PMCT).approve(POLYGON_CTF_EXCHANGE, type(uint256).max);
+
+        // Vault SELL maker order — sells 5 outcome tokens for 10 PMCT.
+        Order memory makerO = _buildOrder(Side.SELL, testYesId, 5_000_000, 10_000_000);
+        (, bytes memory makerBlob) = _signedBlob(makerO, TK_PRIVKEY);
+        makerO.signature = makerBlob;
+
+        // Counterparty BUY taker — mirror image: pays 10 PMCT for 5 outcome
+        // tokens. EOA-signed.
+        require(counterparty == vm.addr(CP_PRIVKEY), "counterparty != vm.addr(CP_PRIVKEY) - test setup broken");
+        Order memory takerO = Order({
+            salt: 3,
+            maker: counterparty,
+            signer: counterparty,
+            tokenId: testYesId,
+            makerAmount: 10_000_000,
+            takerAmount: 5_000_000,
+            side: Side.BUY,
+            signatureType: SignatureType.EOA,
+            timestamp: 1_700_000_000_000,
+            metadata: bytes32(0),
+            builder: bytes32(0),
+            signature: ""
+        });
+        bytes32 takerHash = OrderHashLib.hashOrder(takerO, POLYGON_CTF_EXCHANGE, POLYGON_CHAIN_ID);
+        (uint8 vT, bytes32 rT, bytes32 sT) = vm.sign(CP_PRIVKEY, takerHash);
+        takerO.signature = abi.encodePacked(rT, sT, vT);
+
+        Order[] memory makerOs = new Order[](1);
+        makerOs[0] = makerO;
+        uint256[] memory makerFillAmounts = new uint256[](1);
+        makerFillAmounts[0] = 5_000_000;
+        uint256[] memory makerFeeAmounts = new uint256[](1);
+        makerFeeAmounts[0] = 0;
+
+        (Vm.Log[] memory logs, VaultBalances memory pre, VaultBalances memory post) =
+            _triggerMatchAndCapture(testConditionId, takerO, makerOs, 10_000_000, makerFillAmounts, 0, makerFeeAmounts);
+
+        // THE LOAD-BEARING ASSERTION OF THE PHASE.
+        assertEq(vault.hookCallCount(), 0, "SELL fill fired an onERC1155Received callback on vault - asymmetry verdict broken; PMCT is not callback-free OR vault was incorrectly the recipient on outcome-token leg");
+
+        // Balance-delta cross-check.
+        assertGt(post.pmct, pre.pmct, "SELL fill did not increase vault PMCT balance");
+        assertLt(post.outcomeYes, pre.outcomeYes, "SELL fill did not decrease vault outcome-token balance");
+
+        // OrderFilled-event universality cross-check — universal signal still
+        // fires regardless of side.
+        (bool found,) = _findOrderFilledForMaker(logs, address(vault));
+        assertTrue(found, "OrderFilled event missing for vault as maker - universal-signal claim broken on sell side");
     }
 
     /// @notice Multi-maker batch atomicity. Proves a deliberate revert on
