@@ -100,3 +100,42 @@ behaviors run fully offline in the default suite.
 - [x] `nyquist_compliant: true`
 
 **Approval:** approved 2026-05-23
+
+---
+
+## V2 Retarget (2026-05-23)
+
+The Phase 4 implementation above was originally built against Polymarket CTF
+Exchange V1 (`0x4bFb…982E`), which is archived and does not expose
+POLY_1271. Mid-phase the user confirmed a V2 retrofit. The original V1
+implementation has been **superseded** by a three-wave retrofit; the V1
+plan files (`04-01-PLAN.md`, `04-02-PLAN.md`, `04-03-PLAN.md`) and their
+per-plan summaries remain as historical record of the V1 architecture, but
+the **authoritative post-retrofit state** is captured in the wave summaries:
+
+- `04-V2-RETROFIT-WAVE-A-SUMMARY.md` — Phase 1 collateral retrofit
+  (USDC → PMCT custody, Exchange-side allowance retargeted).
+- `04-V2-RETROFIT-WAVE-B-SUMMARY.md` — Phase 3 CTF actions retrofit
+  (split / merge / redeem routed through `CtfCollateralAdapter`).
+- `04-V2-RETROFIT-WAVE-C-SUMMARY.md` — Phase 4 V2 retarget
+  (Order struct 12→11 fields, OrderHashLib version "1"→"2", IExchange
+  cancel/nonce → pauseUser/unpauseUser, step-7 fee cap deleted,
+  OrderHashParity fork test retargeted to V2).
+
+The validation evidence for the V2 architecture is the post-Wave-C test
+suite (126 offline unit + fuzz + invariant tests, all green) plus the
+orchestrator-run Polygon-fork parity assertion against V2 mainnet
+`hashOrder` (selector `0x3d861a4d` at `0xE111…996B`). The orchestrator's
+fork-test result is the close-out gate.
+
+Per-row status of the V1 verification map above:
+- CLOB-04 fee-cap rows (`test_IsValidSignature_RejectFeeOverCap`,
+  `test_SetMaxFeeRateBps_AccessControl`, `test_SetMaxFeeRateBps_RejectAboveExchangeMax`):
+  **deleted** — the V2 Order struct has no `feeRateBps` field; the on-
+  order fee-cap check is gone (see Wave C SUMMARY for the rationale).
+- CLOB-06 cancel/nonce rows (`test_CancelOrders_*`, `test_IncrementNonce_*`):
+  **superseded** by the V2 pause surface tests in `VaultUserPause.t.sol`
+  (`test_PauseUserOnExchange_*`, `test_UnpauseUserOnExchange_*`).
+- All other rows pass against the V2 architecture (Order shape changed
+  but the validation flow is structurally identical).
+

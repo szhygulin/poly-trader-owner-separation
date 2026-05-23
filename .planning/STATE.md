@@ -24,9 +24,9 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 
 ## Current Position
 
-Phase: 04 (eip-1271-clob-order-validation) — V2 RETROFIT IN PROGRESS
-Plan: V2 retrofit Wave B of C (sequential waves: A=Phase 1 collateral, B=Phase 3 CTF adapter, C=Phase 4 V2 retarget)
-Status: Waves A + B complete — Wave C pending dispatch
+Phase: 04 (eip-1271-clob-order-validation) — V2 RETROFIT COMPLETE, READY FOR VERIFICATION
+Plan: V2 retrofit Wave C of C (sequential waves: A=Phase 1 collateral, B=Phase 3 CTF adapter, C=Phase 4 V2 retarget)
+Status: All three retrofit waves complete — Phase 4 ready for verification (orchestrator must run the Polygon-fork integration suite against V2 to close the parity gate)
 Last activity: 2026-05-23
 
 Progress: [██████████] 100%
@@ -66,6 +66,7 @@ Progress: [██████████] 100%
 | Phase 04 P03 | 6 min | 3 tasks | 4 files |
 | Phase 04 V2 Wave A | ~30 min | 7 commits | 12 files (5 new, 7 modified) |
 | Phase 04 V2 Wave B | ~25 min | 6 commits | 8 files (3 new, 5 modified) |
+| Phase 04 V2 Wave C | ~40 min | 13 commits | 13 files (1 renamed, 12 modified) |
 
 ## Accumulated Context
 
@@ -89,6 +90,7 @@ Recent decisions affecting current work:
 - [Phase ?]: Phase 04 plan 03: cancelOrders + incrementNonce defensive passthrough (owner OR trading key, NOT pause-gated); Polygon-fork OrderHashParity test (executor writes, orchestrator runs) closes byte-for-byte side of CLOB-01; WTHD-03 enumeration extended with 4 Phase 4 mutators + new test_NoTradingKeyAssetExfil_Phase4 load-bearing guard.
 - [Phase 04 V2 Retrofit Wave A]: Vault now holds PMCT (V2 trading collateral, 0xC011…2DFB) — setExchange grants Exchange allowance on PMCT (not USDC), reverts PmctNotSet without configured PMCT. Five new owner-only mutators (setPmct, setCollateralOnramp, setCollateralOfframp, wrapCollateral, unwrapCollateral); wrap/unwrap are owner-only because asset-form conversion is a custody decision. WTHD-03 enumeration extended; 122/122 offline tests pass. Order struct / OrderHashLib / cancellation surface unchanged this wave — Wave C handles those.
 - [Phase 04 V2 Retrofit Wave B]: Phase 3 CTF entrypoints (split/merge/redeem) now route through CtfCollateralAdapter (0xADa1…9718) per delta §9.3 Option A — vault holds PMCT, adapter pulls PMCT and ships standard Gnosis CTF outcome tokens back. New owner-only setCtfAdapter mutator with revoke-then-grant on TWO allowances (PMCT ERC-20 + CTF ERC-1155 setApprovalForAll); reverts PmctNotSet without configured PMCT. New AdapterNotSet typed error on each entrypoint. Legacy conditionalTokens storage RETAINED (adapter is a SECOND integration target, not replacement). WTHD-03 enumeration + invariant retargeted (PMCT + adapter); 130/130 offline tests pass; invariant 256x64 sequences show ZERO reverts (real adapter-path exercise). Order struct / OrderHashLib / cancellation surface unchanged — Wave C.
+- [Phase 04 V2 Retrofit Wave C]: Phase 4 surface fully V2-retargeted. Order struct flipped V1 12-field → V2 11-field (drop taker/expiration/nonce/feeRateBps; add timestamp/metadata/builder; ORDER_TYPEHASH = 0xbb86318a2138f5fa8ae32fbe8e659f8fcf13cc6ae4014a707893055433818589). OrderHashLib VERSION_HASH bumped "1"→"2"; _structHash rebuilt for V2 field set. IExchange surface replaced cancelOrder/cancelOrders/incrementNonce with pauseUser/unpauseUser (V2 has no NonceManager, no per-order cancel). Vault cancelOrders/incrementNonce passthroughs replaced with pauseUserOnExchange (tradingKey-or-owner) and unpauseUserOnExchange (owner-only — asymmetric hardening: compromised trading key may pause but not resume). step-7 fee cap DELETED — V2 Order has no feeRateBps; maxFeeRateBps storage + setter + MaxFeeRateBpsSet event + FeeCapExceedsExchangeMax error all removed (defence shifts to off-chain monitoring per delta §9.4). MockExchange rewritten. VaultCancellation.t.sol → VaultUserPause.t.sol (git mv + rewrite for asymmetric gating). VaultEip1271 + VaultExchangeConfig + VaultAccessControl WTHD-03 updated. OrderHashParity fork test retargeted to V2 (0xE111…996B) with orchestrator-pre-computed expected hash. 126/126 offline tests pass; fork test orchestrator-run.
 
 ### Pending Todos
 
@@ -115,6 +117,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-23T12:30:00.000Z
-Stopped at: Completed V2 retrofit Wave B (Phase 3 CTF adapter retrofit) — Wave C pending
-Resume file: .planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md (Wave C = §1–5, §7, §9.4, §12, §13)
+Last session: 2026-05-23T15:00:00.000Z
+Stopped at: Completed V2 retrofit Wave C (Phase 4 V2 retarget) — Phase 4 ready for verification; orchestrator must run the fork parity test against V2
+Resume file: .planning/phases/04-eip-1271-clob-order-validation/04-V2-RETROFIT-WAVE-C-SUMMARY.md

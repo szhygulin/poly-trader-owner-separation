@@ -95,7 +95,7 @@ full power including withdrawal — so this vault is genuinely new.
 
 ## Constraints
 
-- **Tech stack**: Solidity + Foundry; Polygon mainnet — integrates the Polymarket CTF Exchange and the Gnosis Conditional Tokens Framework
+- **Tech stack**: Solidity + Foundry; Polygon mainnet — integrates the Polymarket CTF Exchange V2 (`0xE111…996B`, March 2026 audits), the V2 `CollateralOnramp` / `CollateralOfframp` / `CtfCollateralAdapter`, and the Gnosis Conditional Tokens Framework. Trading collateral is **PMCT** (`0xC011…2DFB`), not raw USDC — the vault wraps USDC.e → PMCT via the V2 onramp before trading and unwraps on withdrawal.
 - **Security**: a funds-custody contract — immutable logic, narrow typed trading-key entrypoints, no generic external call, allowances scoped to Polymarket contracts only
 - **Dependency**: contract-wallet (`POLY_1271`) CLOB trading requires Polymarket's V2 CLOB API and a "deposit wallet" onboarding flow — must be probed against the live API
 - **Environment**: subagent web access is denied in this environment; domain research was performed by the orchestrator directly against cloned Polymarket source

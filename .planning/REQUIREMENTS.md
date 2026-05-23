@@ -40,8 +40,10 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 - [x] **CLOB-02**: Each CLOB order is validated against the market whitelist before it can settle
 - [ ] **CLOB-03**: Each CLOB order's implied price is validated against the configured price band before it can settle
 - [x] **CLOB-04**: Each CLOB order's `feeRateBps` is validated against the configured fee cap before it can settle
+  - V2 retarget note (2026-05-23): the V2 Order struct has no `feeRateBps` field — the operator supplies the fee at `matchOrders` time, capped Exchange-globally via the admin-set `maxFeeRateBps`. The on-order fee-cap check the vault could perform under V1 has no V2 analogue; the defence shifts to off-chain monitoring of `OrderFilled` events. See `.planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md` §9.4. Phase 5 may add a "max-realized-fee-per-fill" event-monitoring check; this requirement is treated as v1-complete because the vault implements every on-chain check the V2 Order structure permits.
 - [x] **CLOB-05**: A CLOB order settles only if it carries a valid trading-key authorization
-- [x] **CLOB-06**: The vault can cancel its open orders and increment its Exchange nonce (bulk-cancel)
+- [x] **CLOB-06**: The vault can cancel its open orders (V2 retarget: self-pause all open orders + self-unpause) on the Exchange
+  - Original V1 wording: "cancel its open orders and increment its Exchange nonce (bulk-cancel)". V2 retarget (2026-05-23): V2 has no per-order `cancelOrder` / `cancelOrders` and no `incrementNonce` — the V2 defensive primitive is per-user pause (`UserPausable.pauseUser` / `unpauseUser` — `ctf-exchange-v2/src/exchange/mixins/UserPausable.sol:27-38`). The vault exposes `pauseUserOnExchange` (tradingKey-or-owner) and `unpauseUserOnExchange` (owner-only — asymmetric hardening). All the vault's open orders stop validating at the Exchange after the pause becomes effective (`userPauseBlockInterval` blocks ≈ 3 min on Polygon). The economic guarantee shifts from selective per-order cancel to global self-pause; the trade-off is documented in `04-V2-DELTA.md` §7.
 
 ### On-Chain CTF Actions
 
