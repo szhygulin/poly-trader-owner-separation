@@ -128,13 +128,6 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         `exchange = address(0)` cannot match the live Exchange's hash.
     address public exchange;
 
-    /// @notice Owner-set cap on `order.feeRateBps`. MUST be `<= 1000` (the
-    ///         Exchange's own `MAX_FEE_RATE_BIPS` — verified at
-    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Fees.sol
-    ///         line 7). The trading key has NO callable path to lift this
-    ///         cap; only the owner can change it.
-    uint256 public maxFeeRateBps;
-
     /// @notice EIP-1271 magic value (`bytes4(keccak256("isValidSignature(bytes32,bytes)"))`).
     ///         Returned by `isValidSignature` when every validation step
     ///         passes; every rejection path returns `bytes4(0)`.
@@ -198,11 +191,6 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         trading key and off-chain tooling can distinguish "insufficient
     ///         vault balance" from an opaque inner CTF/allowance revert.
     error InsufficientCollateral();
-    /// @notice Thrown when `setMaxFeeRateBps` is called with a cap above the
-    ///         Exchange's own `MAX_FEE_RATE_BIPS = 1000`. Caps the cap: the
-    ///         vault's owner-set fee ceiling can never exceed the ceiling the
-    ///         Exchange itself enforces.
-    error FeeCapExceedsExchangeMax(uint256 cap);
     /// @notice Thrown when `pauseUserOnExchange` / `unpauseUserOnExchange` is
     ///         called before the owner has configured the Exchange address.
     ///         Surfaces a typed vault-side error so callers can distinguish
@@ -256,8 +244,6 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         the setter (revoke-then-grant); the event records only the
     ///         storage transition.
     event ExchangeSet(address indexed previous, address indexed current);
-    /// @notice Emitted when the owner changes `maxFeeRateBps`.
-    event MaxFeeRateBpsSet(uint256 previous, uint256 current);
     /// @notice Emitted when the owner sets or changes the V2 trading-collateral
     ///         (PMCT) address. Allowance reconfiguration on the Exchange side
     ///         lives in `setExchange` — this setter only updates storage.
@@ -711,24 +697,6 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         emit CollateralUnwrapped(amount);
     }
 
-    /// @notice Sets the maximum `feeRateBps` the vault accepts on any order
-    ///         (owner only).
-    /// @dev    `newCap` MUST be `<= 1000` (the Exchange's own
-    ///         `MAX_FEE_RATE_BIPS` — verified at
-    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Fees.sol
-    ///         line 7). Capping the cap blocks the owner from configuring a
-    ///         vault-side limit looser than the Exchange's structural ceiling
-    ///         — defence-in-depth against fee-rate drains (T-04-10). The
-    ///         trading key has NO callable path here.
-    /// @param  newCap The new ceiling, in basis points. Reverts
-    ///                `FeeCapExceedsExchangeMax(newCap)` when above 1000.
-    function setMaxFeeRateBps(uint256 newCap) external onlyOwner {
-        if (newCap > 1000) revert FeeCapExceedsExchangeMax(newCap);
-        uint256 previous = maxFeeRateBps;
-        maxFeeRateBps = newCap;
-        emit MaxFeeRateBpsSet(previous, newCap);
-    }
-
     /// @notice Splits `amount` of collateral into a complete set of binary
     ///         outcome tokens (YES + NO) for the whitelisted market
     ///         `conditionId` (trading key only).
@@ -959,13 +927,17 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///              guard a malformed sig that recovers to address(0) would
     ///              equal the revoked `tradingKey`, validating arbitrary orders)
     ///           6. market-whitelist gate on `order.tokenId` (CLOB-02)
-    ///           7. fee-rate cap (CLOB-04)
+    ///           7. (fee-rate cap) DELETED in V2 retarget — V2 Order has no
+    ///              `feeRateBps` field; defence shifts to off-chain
+    ///              monitoring (see 04-V2-DELTA.md §9.4). Step number
+    ///              retained so steps 8 and 9 keep their positions.
     ///           8. [Phase 5 insertion point — DO NOT add code here in Phase 4]
     ///           9. return the EIP-1271 magic value
     ///
     ///         The 9-step shape is APPEND-ONLY at step 8 — Phase 5 must not
     ///         reshape steps 1-7 or step 9 when it inserts price-band +
-    ///         guardrail checks.
+    ///         guardrail checks. Step 7 is intentionally a documented gap;
+    ///         do NOT recycle the number for a new check.
     /// @param  hash      the 32-byte order hash the Exchange computed
     /// @param  signature the vault's blob format `abi.encode(Order, tradingKeySig)`
     /// @return `EIP1271_MAGIC_VALUE` if every gate passes; `bytes4(0)` otherwise
@@ -996,8 +968,15 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         // Step 6: market whitelist (CLOB-02). Re-uses the Phase 2 reverse index.
         if (!isTokenWhitelisted(order.tokenId)) return bytes4(0);
 
-        // Step 7: fee-rate cap (CLOB-04 / T-04-10).
-        if (order.feeRateBps > maxFeeRateBps) return bytes4(0);
+        // Step 7: (fee cap) DELETED in V2 retarget. The V2 Order struct has
+        // no `feeRateBps` field — the fee is supplied by the operator at
+        // `matchOrders` time (`takerFeeAmount` / `makerFeeAmounts`) and
+        // capped Exchange-globally via the admin-set `maxFeeRateBps`. The
+        // on-order check the vault could perform in V1 has no V2 analogue;
+        // the fee-cap defence shifts to off-chain monitoring of
+        // OrderFilled events. See 04-V2-DELTA.md §9.4. Step number
+        // retained so the 9-step scaffolding is visibly append-only at
+        // step 8 for Phase 5.
 
         // Step 8: [Phase 5 - price band + guardrails - insertion point; DO NOT add code here in Phase 4]
 
