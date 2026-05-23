@@ -140,7 +140,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
-| 4. EIP-1271 CLOB Order Validation | 3/3 | Complete (V2 retargeted) | 2026-05-23 |
+| 4. EIP-1271 CLOB Order Validation | 6/3 | Complete    | 2026-05-23 |
 | 5. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |

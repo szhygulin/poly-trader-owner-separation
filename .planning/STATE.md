@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: verifying
-last_updated: "2026-05-23T12:30:00.000Z"
+status: ready_to_plan
+last_updated: 2026-05-23T06:28:48.953Z
 last_activity: 2026-05-23
 progress:
   total_phases: 7
   completed_phases: 4
   total_plans: 11
-  completed_plans: 11
+  completed_plans: 14
   percent: 57
+stopped_at: Phase 04 complete (6/3) — ready to discuss Phase 5
 ---
 
 # Project State
@@ -20,13 +21,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 04 — eip-1271-clob-order-validation
+**Current focus:** Phase 5 — loss guardrails
 
 ## Current Position
 
-Phase: 04 (eip-1271-clob-order-validation) — V2 RETROFIT COMPLETE, READY FOR VERIFICATION
-Plan: V2 retrofit Wave C of C (sequential waves: A=Phase 1 collateral, B=Phase 3 CTF adapter, C=Phase 4 V2 retarget)
-Status: All three retrofit waves complete — Phase 4 ready for verification (orchestrator must run the Polygon-fork integration suite against V2 to close the parity gate)
+Phase: 5
+Plan: Not started
+Status: Ready to plan
 Last activity: 2026-05-23
 
 Progress: [██████████] 100%
@@ -35,7 +36,7 @@ Progress: [██████████] 100%
 
 **Velocity:**
 
-- Total plans completed: 8
+- Total plans completed: 14
 - Average duration: — min
 - Total execution time: 0.0 hours
 
@@ -46,6 +47,7 @@ Progress: [██████████] 100%
 | 01 | 3 | - | - |
 | 02 | 2 | - | - |
 | 03 | 3 | - | - |
+| 04 | 6 | - | - |
 
 **Recent Trend:**
 

@@ -134,6 +134,9 @@ Which phases cover which requirements. Populated during roadmap creation.
 | QUAL-01 | Phase 7 | Pending |
 | QUAL-02 | Phase 7 | Pending |
 | QUAL-03 | Phase 7 | Pending |
+| NEGR-01 | v2 milestone | Deferred (multi-outcome / NegRiskCtfExchangeV2 — out of v1 scope) |
+| NEGR-02 | v2 milestone | Deferred (NegRiskAdapter — out of v1 scope) |
+| REGR-01 | v2 milestone | Deferred (on-chain order pre-registration — documented v2 fallback only; V2 CLOB API accepts the live-validation blob, so this is not built in v1) |
 
 **Coverage:**
 - v1 requirements: 33 total (the itemized list contains 33; the earlier "27" header count was inaccurate — categories sum to CUST 3 + WTHD 3 + ACCS 6 + WHTL 3 + CLOB 6 + CTFA 3 + GRD 4 + DEPL 2 + QUAL 3 = 33)
