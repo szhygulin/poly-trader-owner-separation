@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets (completed 2026-05-22)
 - [x] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault (completed 2026-05-22)
 - [x] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker on CTF Exchange V2 with PMCT collateral and `pauseUser` as the bulk-invalidation primitive; orders validated live against the market whitelist at settlement (completed 2026-05-23, V2 retargeted 2026-05-23)
-- [ ] **Phase 5: Settlement-Mechanics Spike** - Fork-trace how V2 matchOrders moves PMCT and outcome tokens to/from the vault; resolves the hook-asymmetry and atomicity unknowns gating the loss-guardrails design (deferred to Phase 5.1)
+- [x] **Phase 5: Settlement-Mechanics Spike** - Fork-trace how V2 matchOrders moves PMCT and outcome tokens to/from the vault; resolves the hook-asymmetry and atomicity unknowns gating the loss-guardrails design (deferred to Phase 5.1) (completed 2026-05-23)
 - [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
 - [ ] **Phase 7: Security-Review Preparation** - Invariant tests, fork integration coverage, NatSpec, and threat-model documentation ready for external audit
 
@@ -104,9 +104,9 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. A Polygon-fork test traces a real V2 matchOrders settlement against the vault as POLY_1271 maker, recording: (a) which counterparty calls fire `onERC1155Received` / `onERC1155BatchReceived` on the vault for buys, (b) whether sells produce any vault-side hook given PMCT is ERC-20, (c) atomicity of multi-fill settlement (one tx, N inner calls), (d) the exact `from`/`to`/`amount` arguments the vault sees on each hook.
   2. A decision document (`05-SPIKE-NOTES.md`) records the trace findings and prescribes: the storage primitive for the per-epoch net-USDC counter, the storage primitive for cumulative realized USDC loss, and any amendments the deferred guardrails phase must apply to its success criteria (especially the worded-as-"ERC-1155 hooks" SC #2).
   3. No production-code state machinery is added in this phase; any new code lives in `test/integration/` or in planning docs.
-**Plans:** 1/2 plans executed
+**Plans:** 2/2 plans complete
   - [x] 05-01-PLAN.md — Settlement-hook trace fork test (test/integration/SettlementHookTrace.t.sol with TracingVault subclass + four canonical tests)
-  - [ ] 05-02-PLAN.md — Spike decision doc (05-SPIKE-NOTES.md) + SC #3 no-prod-code git-diff guard
+  - [x] 05-02-PLAN.md — Spike decision doc (05-SPIKE-NOTES.md) + SC #3 no-prod-code git-diff guard
 
 ### Phase 6: Factory & Deployment
 **Goal**: An owner can deploy their own isolated vault through a minimal factory, with all Polymarket integration addresses owner-configurable so the vault survives Exchange redeployment.
@@ -142,6 +142,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
 | 4. EIP-1271 CLOB Order Validation | 6/3 | Complete    | 2026-05-23 |
-| 5. Loss Guardrails | 1/2 | In Progress|  |
+| 5. Loss Guardrails | 2/2 | Complete   | 2026-05-23 |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
