@@ -113,7 +113,7 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 260523-qmw | Lock latency + immutability stance, kill REGR-01, document trader-side scope boundary in PROJECT.md | 2026-05-23 | 1b00b28 | [260523-qmw-lock-latency-immutability-stance-kill-re](./quick/260523-qmw-lock-latency-immutability-stance-kill-re/) |
+| 260523-qmw | Lock latency + immutability stance, kill REGR-01, document trader-side scope boundary in PROJECT.md | 2026-05-23 | 6059f1c | [260523-qmw-lock-latency-immutability-stance-kill-re](./quick/260523-qmw-lock-latency-immutability-stance-kill-re/) |
 
 ## Deferred Items
 
