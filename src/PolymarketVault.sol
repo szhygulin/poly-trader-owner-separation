@@ -939,6 +939,271 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         emit CollateralUnwrapped(amount);
     }
 
+    // ============================================================
+    // Phase 5.1 — owner-only setters (CLOB-03 / GRD-01..04)
+    // ============================================================
+    //
+    // Discipline (matches `setTradingKey` / `pause` / `setExchange`
+    // precedent): all `external onlyOwner`, no `nonReentrant` (none of
+    // them make a non-view external call), every transition emits a
+    // typed event, NatSpec on every function.
+
+    /// @notice Sets the per-epoch PMCT deployment cap (owner only).
+    /// @dev    Zero disables the cap check in `isValidSignature` step 8d.
+    ///         The cap is enforced against the (possibly stale, lazy-
+    ///         rolled in view) `_epochState.netDeployed`; see D-07.
+    /// @param  newCap The new cap in PMCT base units.
+    function setEpochCap(uint128 newCap) external onlyOwner {
+        emit EpochCapSet(epochCap, newCap);
+        epochCap = newCap;
+    }
+
+    /// @notice Sets the epoch length and resets the current epoch to a
+    ///         clean state (owner only).
+    /// @dev    Per D-03: changing epoch length is a clean-state operation
+    ///         — the current epoch's accumulator is zeroed and `startTime`
+    ///         resets to `block.timestamp`. Matches the `setExchange`
+    ///         revoke-then-grant pattern of clean-state on config change.
+    ///         A `newLength` of zero disables the epoch-cap gate (the
+    ///         lazy-rollover branch in step 8d is skipped; the cap is
+    ///         enforced against the lifetime accumulator until a non-zero
+    ///         length is set again).
+    /// @param  newLength The new epoch length in seconds (0 disables).
+    function setEpochLength(uint64 newLength) external onlyOwner {
+        emit EpochReset(_epochState.length, newLength, uint64(block.timestamp));
+        _epochState.length = newLength;
+        _epochState.startTime = uint64(block.timestamp);
+        _epochState.netDeployed = 0;
+    }
+
+    /// @notice Sets the cumulative-loss circuit-breaker threshold (owner only).
+    /// @dev    Per D-04: setting a new threshold does NOT auto-clear an
+    ///         already-tripped breaker. The owner must explicitly call
+    ///         `resetLossBreaker()` if they want both. This matches the
+    ///         `pause()` / `unpause()` precedent — the toggle is
+    ///         independent of the underlying config. A `newThreshold` of
+    ///         zero disables the auto-trip (a tripped breaker stays tripped
+    ///         until `resetLossBreaker()`).
+    /// @param  newThreshold The new threshold in PMCT base units.
+    function setLossThreshold(uint128 newThreshold) external onlyOwner {
+        emit LossThresholdSet(_lossState.threshold, newThreshold);
+        _lossState.threshold = newThreshold;
+    }
+
+    /// @notice Sets the implied-price band for a single tokenId (owner only).
+    /// @dev    Validation order (cheapest first): tokenId != 0, then
+    ///         `upperBp <= 10000`, then `lowerBp <= upperBp`. The contract
+    ///         allows `lowerBp == upperBp` (locked-price band) and
+    ///         `lowerBp == 0` (no floor). Step 8c reads the band per-order
+    ///         and pass-through when `configured == false`.
+    /// @param  tokenId The CTF outcome token id.
+    /// @param  lowerBp The lower bound in basis points (0..upperBp).
+    /// @param  upperBp The upper bound in basis points (lowerBp..10000).
+    function setPriceBand(uint256 tokenId, uint64 lowerBp, uint64 upperBp) external onlyOwner {
+        if (tokenId == 0) revert ZeroTokenId();
+        if (upperBp > 10000) revert PriceBandInvalid(lowerBp, upperBp);
+        if (lowerBp > upperBp) revert PriceBandInvalid(lowerBp, upperBp);
+        _priceBands[tokenId] = PriceBand({ lowerBp: lowerBp, upperBp: upperBp, configured: true });
+        emit PriceBandSet(tokenId, lowerBp, upperBp);
+    }
+
+    /// @notice Convenience wrapper that sets price bands for both the
+    ///         YES and NO outcomes of a whitelisted market in one tx
+    ///         (owner only).
+    /// @dev    Per D-02 convenience wrapper. The market MUST be on the
+    ///         whitelist — a market that disappears later via
+    ///         `removeMarket` orphans its bands; harmless because step 6
+    ///         (whitelist gate) rejects the order before step 8c reads the
+    ///         band. Validation is inlined (rather than delegating to
+    ///         `setPriceBand`) so the per-pair revert is raised before
+    ///         either band is written — a half-applied write would leave
+    ///         the YES band overwritten with the new value but the NO band
+    ///         stale. Emits two `PriceBandSet` events in order (YES first,
+    ///         NO second).
+    /// @param  conditionId The CTF condition id of the whitelisted market.
+    /// @param  yesLowerBp  Lower bound (bps) for the YES outcome.
+    /// @param  yesUpperBp  Upper bound (bps) for the YES outcome.
+    /// @param  noLowerBp   Lower bound (bps) for the NO outcome.
+    /// @param  noUpperBp   Upper bound (bps) for the NO outcome.
+    function setMarketBand(
+        bytes32 conditionId,
+        uint64 yesLowerBp,
+        uint64 yesUpperBp,
+        uint64 noLowerBp,
+        uint64 noUpperBp
+    ) external onlyOwner {
+        Market memory m = markets[conditionId];
+        if (m.yesTokenId == 0) revert MarketNotWhitelisted();
+        // Validate BOTH pairs BEFORE writing EITHER — half-applied writes
+        // would leave the YES band updated and the NO band stale.
+        if (yesUpperBp > 10000 || yesLowerBp > yesUpperBp) revert PriceBandInvalid(yesLowerBp, yesUpperBp);
+        if (noUpperBp > 10000 || noLowerBp > noUpperBp) revert PriceBandInvalid(noLowerBp, noUpperBp);
+        _priceBands[m.yesTokenId] = PriceBand({ lowerBp: yesLowerBp, upperBp: yesUpperBp, configured: true });
+        emit PriceBandSet(m.yesTokenId, yesLowerBp, yesUpperBp);
+        _priceBands[m.noTokenId] = PriceBand({ lowerBp: noLowerBp, upperBp: noUpperBp, configured: true });
+        emit PriceBandSet(m.noTokenId, noLowerBp, noUpperBp);
+    }
+
+    /// @notice Records a single observed fill — advances both the
+    ///         per-epoch PMCT-deployed accumulator AND the cumulative
+    ///         realized-loss counter atomically (owner only).
+    /// @dev    Per D-01: the intended data source is an off-chain monitor
+    ///         that subscribes to V2 `OrderFilled` events filtered by
+    ///         `maker == address(this)`. The vault makes NO on-chain claim
+    ///         about the accuracy of the supplied deltas — this is the
+    ///         existing owner-integrity trust assumption (an owner lying
+    ///         about realized loss to delay the breaker is strictly weaker
+    ///         than direct theft via `withdrawERC20`).
+    ///
+    ///         Per-orderHash dedupe: the helper sets `recordedFills[h] = true`
+    ///         atomically with the state advance, so any subsequent call
+    ///         with the same `orderHash` reverts `FillAlreadyRecorded(h)`.
+    ///
+    ///         The `uint128` casts use the standard Solidity 0.8.24
+    ///         checked-cast — values exceeding `type(uint128).max` revert
+    ///         the entire transaction (the off-chain monitor must retry
+    ///         with corrected widths; uint128 caps at ~3.4e38 PMCT base
+    ///         units, ~3.4e32 PMCT — well beyond any realistic vault).
+    /// @param  pmctDeployedDelta PMCT base-unit delta to add to the
+    ///                            current epoch's `netDeployed` accumulator.
+    /// @param  realizedLossDelta PMCT base-unit delta to add to the
+    ///                            cumulative realized-loss counter.
+    /// @param  orderHash         The EIP-712 hash of the filled order
+    ///                            (replay-protection key).
+    function recordFillSettlement(uint256 pmctDeployedDelta, uint256 realizedLossDelta, bytes32 orderHash)
+        external
+        onlyOwner
+    {
+        _applyFillSettlement(uint128(pmctDeployedDelta), uint128(realizedLossDelta), orderHash);
+    }
+
+    /// @notice Batched variant of `recordFillSettlement` — records a
+    ///         sequence of observed fills in one tx (owner only).
+    /// @dev    Per D-01 batched variant. Reverts `ArrayLengthMismatch` if
+    ///         the three arrays differ in length. Replay protection is
+    ///         per-orderHash, so a batch that repeats an `orderHash`
+    ///         inside itself reverts on the second occurrence (the helper
+    ///         sets `recordedFills[h] = true` before each iteration ends).
+    ///         Trip detection runs after every element; `lossBreakerTripped`
+    ///         persists once set within the batch.
+    /// @param  pmctDeltas   Per-fill PMCT-deployed deltas.
+    /// @param  lossDeltas   Per-fill realized-loss deltas.
+    /// @param  orderHashes  Per-fill EIP-712 order hashes (dedupe keys).
+    function recordFillSettlements(
+        uint256[] calldata pmctDeltas,
+        uint256[] calldata lossDeltas,
+        bytes32[] calldata orderHashes
+    ) external onlyOwner {
+        uint256 n = pmctDeltas.length;
+        if (lossDeltas.length != n || orderHashes.length != n) revert ArrayLengthMismatch();
+        for (uint256 i = 0; i < n; ++i) {
+            _applyFillSettlement(uint128(pmctDeltas[i]), uint128(lossDeltas[i]), orderHashes[i]);
+        }
+    }
+
+    /// @notice Resets the loss-breaker — clears the realized-loss
+    ///         accumulator and the tripped flag; threshold persists
+    ///         (owner only).
+    /// @dev    Per D-04: the owner-set threshold persists across resets.
+    ///         To change the threshold the owner must additionally call
+    ///         `setLossThreshold(...)`. Pattern matches `pause()` /
+    ///         `unpause()` — the toggle is independent of the underlying
+    ///         config. Emits `LossBreakerReset(timestamp, realizedLossBefore)`
+    ///         so the off-chain monitor can replay the trip-cycle ledger.
+    function resetLossBreaker() external onlyOwner {
+        uint128 lossBefore = _lossState.realizedLoss;
+        _lossState.realizedLoss = 0;
+        lossBreakerTripped = false;
+        emit LossBreakerReset(uint64(block.timestamp), lossBefore);
+    }
+
+    /// @notice Internal per-fill state advance shared by the single and
+    ///         batched record entrypoints. Performs replay check → lazy
+    ///         mutating epoch rollover → state advance → event emit →
+    ///         trip detection (in this exact order).
+    /// @dev    Lazy mutating rollover is the state-changing companion to
+    ///         step 8d's view-only lazy rollover (D-07 resolution): when
+    ///         the epoch boundary has passed, `startTime` resets to
+    ///         `block.timestamp` and `netDeployed` resets to zero BEFORE
+    ///         the new delta is added.
+    ///
+    ///         Solidity 0.8.x checked arithmetic: `+=` reverts on overflow,
+    ///         which is the desired behavior per Pitfall 3 — uint128 caps
+    ///         at ~3.4e38 (well beyond realistic vault lifetimes); an
+    ///         overflow attempt reverts the call and the off-chain monitor
+    ///         must retry (by which time the breaker has effectively
+    ///         already crossed any reasonable threshold).
+    /// @param  d Per-fill PMCT-deployed delta (already width-checked).
+    /// @param  l Per-fill realized-loss delta (already width-checked).
+    /// @param  h The order hash (dedupe key).
+    function _applyFillSettlement(uint128 d, uint128 l, bytes32 h) internal {
+        if (recordedFills[h]) revert FillAlreadyRecorded(h);
+        recordedFills[h] = true;
+
+        EpochState memory es = _epochState;
+        // Lazy mutating rollover: if the epoch has expired, reset
+        // `startTime` and zero the accumulator BEFORE adding the new
+        // delta. The view-only counterpart of this branch lives in
+        // step 8d of `isValidSignature` (D-07 — `isValidSignature`
+        // cannot SSTORE).
+        if (es.length != 0 && block.timestamp >= uint256(es.startTime) + uint256(es.length)) {
+            es.startTime = uint64(block.timestamp);
+            es.netDeployed = 0;
+        }
+        es.netDeployed += d; // checked; overflow reverts per Pitfall 3
+        _epochState = es;
+
+        LossState memory ls = _lossState;
+        ls.realizedLoss += l; // checked; overflow reverts per Pitfall 3
+        _lossState = ls;
+
+        emit FillSettlementRecorded(h, uint256(d), uint256(l), es.netDeployed, ls.realizedLoss);
+
+        // Trip detection: auto-flip ONCE per trip cycle. `threshold == 0`
+        // disables auto-trip entirely; a subsequent `resetLossBreaker()`
+        // begins a new trip cycle.
+        if (ls.threshold != 0 && ls.realizedLoss >= ls.threshold && !lossBreakerTripped) {
+            lossBreakerTripped = true;
+            emit LossBreakerTripped(ls.realizedLoss, ls.threshold);
+        }
+    }
+
+    // ============================================================
+    // Phase 5.1 — external view accessors
+    // ============================================================
+    //
+    // The packed-struct storage slots are declared `internal` because the
+    // auto-generated public getters would expose them three fields at a
+    // time and offer no NatSpec hook. These explicit accessors give
+    // off-chain monitoring + tests a stable ABI.
+
+    /// @notice Returns the packed epoch state.
+    /// @return startTime   Unix-seconds timestamp of the current epoch start.
+    /// @return length      Epoch length in seconds (0 disables the gate).
+    /// @return netDeployed PMCT-denominated accumulator for the current epoch.
+    function epochState() external view returns (uint64 startTime, uint64 length, uint128 netDeployed) {
+        EpochState memory es = _epochState;
+        return (es.startTime, es.length, es.netDeployed);
+    }
+
+    /// @notice Returns the packed loss state.
+    /// @return realizedLoss Cumulative realized PMCT loss since the last reset.
+    /// @return threshold    Owner-configured breaker threshold (0 disables auto-trip).
+    function lossState() external view returns (uint128 realizedLoss, uint128 threshold) {
+        LossState memory ls = _lossState;
+        return (ls.realizedLoss, ls.threshold);
+    }
+
+    /// @notice Returns the price band for a tokenId.
+    /// @return lowerBp    Lower bound in basis points (0..upperBp).
+    /// @return upperBp    Upper bound in basis points (lowerBp..10000).
+    /// @return configured False if no band was ever set for the tokenId
+    ///                    (step 8c treats unconfigured as pass-through).
+    function priceBand(uint256 tokenId) external view returns (uint64 lowerBp, uint64 upperBp, bool configured) {
+        PriceBand memory band = _priceBands[tokenId];
+        return (band.lowerBp, band.upperBp, band.configured);
+    }
+
     /// @notice Splits `amount` of collateral into a complete set of binary
     ///         outcome tokens (YES + NO) for the whitelisted market
     ///         `conditionId` (trading key only).
