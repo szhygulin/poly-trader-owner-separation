@@ -8,7 +8,9 @@ import { Order, Side, SignatureType } from "../../src/libraries/OrderStructs.sol
 import { MockERC20 } from "./mocks/MockERC20.sol";
 import { MockERC1155 } from "./mocks/MockERC1155.sol";
 import { MockConditionalTokens } from "./mocks/MockConditionalTokens.sol";
+import { MockCtfCollateralAdapter } from "./mocks/MockCtfCollateralAdapter.sol";
 import { MockExchange } from "./mocks/MockExchange.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /// @title VaultAccessControlTest
 /// @notice Unit tests for the `PolymarketVault` two-role access-control model
@@ -37,6 +39,7 @@ contract VaultAccessControlTest is Test {
     MockERC20 internal pmct;
     MockERC1155 internal ctf;
     MockConditionalTokens internal conditionalTokens;
+    MockCtfCollateralAdapter internal ctfAdapter;
     MockExchange internal mockExchange;
 
     address internal owner = makeAddr("owner");
@@ -63,6 +66,7 @@ contract VaultAccessControlTest is Test {
         conditionalTokens = new MockConditionalTokens();
         mockExchange = new MockExchange();
         vault = new PolymarketVault(owner, tradingKey);
+        ctfAdapter = new MockCtfCollateralAdapter(IERC20(address(pmct)));
 
         // Configure the CTF integration so `test_NoTradingKeyEntrypoint` can
         // exercise a real `splitPosition` / `mergePositions` round trip: the
@@ -90,6 +94,13 @@ contract VaultAccessControlTest is Test {
         vault.setExchange(address(mockExchange));
         vm.prank(owner);
         vault.setMaxFeeRateBps(500);
+
+        // V2 retrofit (Wave B): the Phase 3 CTF entrypoints now route through
+        // the `CtfCollateralAdapter`. Wire the adapter so the trading-key
+        // split/merge round trip inside `test_NoTradingKeyEntrypoint` actually
+        // executes (rather than reverting `AdapterNotSet`).
+        vm.prank(owner);
+        vault.setCtfAdapter(address(ctfAdapter));
     }
 
     // --- ACCS-01: the owner and trading-key roles are distinct ---
@@ -257,6 +268,7 @@ contract VaultAccessControlTest is Test {
     ///         | setCollateralOfframp(address)     | onlyOwner         | no       |
     ///         | wrapCollateral(uint256)           | onlyOwner         | no       |
     ///         | unwrapCollateral(uint256)         | onlyOwner         | no       |
+    ///         | setCtfAdapter(address)            | onlyOwner         | no       |
     ///         | isValidSignature(bytes32,bytes)   | external view     | no       |
     ///         | onERC1155Received(...)            | receiver-hook     | no       |
     ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
@@ -309,6 +321,27 @@ contract VaultAccessControlTest is Test {
     ///         unwrapped asset lands back in the vault. The three setters are
     ///         config admin (storage / allowance updates) and have no
     ///         asset-movement path at all.
+    ///
+    ///         V2 retrofit (Wave B) added ONE owner-only adapter mutator:
+    ///         `setCtfAdapter`. The trading key has ZERO callable path here
+    ///         — redirecting the CTF actions path to a hostile adapter
+    ///         would be a chosen-adapter allowance-hijack and is closed
+    ///         structurally by `OwnableUnauthorizedAccount`. The setter
+    ///         takes no recipient parameter and has no asset-movement
+    ///         path; the allowances it grants (PMCT max-allowance + CTF
+    ///         setApprovalForAll) follow the revoke-then-grant precedent
+    ///         from `setExchange`, so a hostile-adapter substitution from a
+    ///         later compromised owner can only operate on a fresh
+    ///         allowance — the old adapter's authority is revoked first.
+    ///
+    ///         The three Phase 3 CTF entrypoints (`splitPosition`,
+    ///         `mergePositions`, `redeemPositions`) are RETARGETED to route
+    ///         through the adapter under Wave B but retain their existing
+    ///         gating — none gains a recipient parameter; the adapter ships
+    ///         outcome tokens / PMCT back to `msg.sender` (the vault). The
+    ///         trading-key-callable surface is unchanged at the role level
+    ///         and the WTHD-03 round-trip below proves no value leaves the
+    ///         vault on the new path.
     ///
     ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
     ///         delegatecall, no `approve`, no `setApprovalForAll`). The three
@@ -425,54 +458,66 @@ contract VaultAccessControlTest is Test {
             ctf.balanceOf(address(vault), CTF_ID), CTF_AMOUNT, "a trading-key call moved ERC-1155 out of the vault"
         );
 
-        // CTF entrypoints (Phase 3) — the trading key IS authorized to call
-        // `splitPosition` / `mergePositions` / `redeemPositions`, so a revert
-        // is NOT the property to prove here. The property is ASSET MOVEMENT:
-        // none of the three takes a recipient parameter, so even a successful
-        // trading-key call cannot name an external address — the CTF always
-        // mints / returns to `msg.sender` (the vault). The trading key may only
-        // shuffle value between USDC and whitelisted outcome tokens INSIDE the
-        // vault. Drive a real `splitPosition` + `mergePositions` round trip
-        // through the configured CTF mock and assert no value left the vault.
+        // CTF entrypoints (Phase 3, V2-retrofit Wave B routing) — the trading
+        // key IS authorized to call `splitPosition` / `mergePositions` /
+        // `redeemPositions`, so a revert is NOT the property to prove here.
+        // The property is ASSET MOVEMENT: none of the three takes a recipient
+        // parameter, so even a successful trading-key call cannot name an
+        // external address — the adapter ships outcome tokens / PMCT back to
+        // `msg.sender` (the vault). Under V2 the asset converted is PMCT
+        // (the V2 trading collateral) — not raw USDC. Drive a real
+        // `splitPosition` + `mergePositions` round trip through the
+        // configured adapter mock and assert no value left the vault.
+        pmct.mint(address(vault), ERC20_AMOUNT);
         uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
+        uint256 vaultPmctBefore = pmct.balanceOf(address(vault));
         uint256 attackerUsdcBefore = usdc.balanceOf(attacker);
+        uint256 attackerPmctBefore = pmct.balanceOf(attacker);
 
         // The mock derives position ids as keccak256(abi.encode(conditionId,
-        // indexSet)); indexSet 1 = YES, 2 = NO.
+        // indexSet)); indexSet 1 = YES, 2 = NO. The adapter mock matches.
         uint256 yesPositionId = uint256(keccak256(abi.encode(CONDITION, uint256(1))));
         uint256 noPositionId = uint256(keccak256(abi.encode(CONDITION, uint256(2))));
 
-        // Trading key splits USDC into a complete binary outcome-token set.
+        // Trading key splits PMCT into a complete binary outcome-token set.
         uint256 splitAmount = ERC20_AMOUNT / 2;
         vm.prank(tradingKey);
         vault.splitPosition(CONDITION, splitAmount);
 
-        // USDC moved from the vault into the CTF; both outcome tokens minted to
-        // the vault. Value only TRANSFORMED — it did not leave the vault, and
-        // none of it reached `attacker`.
+        // PMCT moved from the vault into the adapter; both outcome tokens
+        // minted on the adapter mock to the vault. Value only TRANSFORMED —
+        // it did not leave the vault, and none of it reached `attacker`.
+        // USDC balance is unchanged across the whole flow (the V2 adapter
+        // routes through PMCT — USDC.e wrap/unwrap is the adapter's internal
+        // concern, not the vault's).
         assertEq(
-            usdc.balanceOf(address(vault)),
-            vaultUsdcBefore - splitAmount,
-            "splitPosition moved the wrong amount of USDC out of the vault"
+            pmct.balanceOf(address(vault)),
+            vaultPmctBefore - splitAmount,
+            "splitPosition moved the wrong amount of PMCT out of the vault"
         );
         assertEq(
-            conditionalTokens.balanceOf(address(vault), yesPositionId),
+            usdc.balanceOf(address(vault)),
+            vaultUsdcBefore,
+            "splitPosition unexpectedly moved USDC out of the vault under V2 routing"
+        );
+        assertEq(
+            ctfAdapter.balanceOf(address(vault), yesPositionId),
             splitAmount,
             "splitPosition did not mint the YES outcome token to the vault"
         );
         assertEq(
-            conditionalTokens.balanceOf(address(vault), noPositionId),
+            ctfAdapter.balanceOf(address(vault), noPositionId),
             splitAmount,
             "splitPosition did not mint the NO outcome token to the vault"
         );
-        assertEq(usdc.balanceOf(attacker), attackerUsdcBefore, "splitPosition leaked USDC to an external address");
+        assertEq(pmct.balanceOf(attacker), attackerPmctBefore, "splitPosition leaked PMCT to an external address");
         assertEq(
-            conditionalTokens.balanceOf(attacker, yesPositionId),
+            ctfAdapter.balanceOf(attacker, yesPositionId),
             0,
             "splitPosition leaked the YES outcome token to an external address"
         );
         assertEq(
-            conditionalTokens.balanceOf(attacker, noPositionId),
+            ctfAdapter.balanceOf(attacker, noPositionId),
             0,
             "splitPosition leaked the NO outcome token to an external address"
         );
@@ -481,26 +526,36 @@ contract VaultAccessControlTest is Test {
         vm.prank(tradingKey);
         vault.mergePositions(CONDITION, splitAmount);
 
-        // After the round trip the vault's USDC balance is exactly what it was
-        // before the split, the outcome tokens are burned, and `attacker`
+        // After the round trip the vault's PMCT balance is exactly what it
+        // was before the split, the outcome tokens are burned, and `attacker`
         // received nothing — value was only ever transformed, never extracted.
+        assertEq(
+            pmct.balanceOf(address(vault)),
+            vaultPmctBefore,
+            "a trading-key split/merge round trip changed the vault's PMCT balance"
+        );
         assertEq(
             usdc.balanceOf(address(vault)),
             vaultUsdcBefore,
-            "a trading-key split/merge round trip changed the vault's USDC balance"
+            "a trading-key split/merge round trip unexpectedly changed the vault's USDC balance"
         );
         assertEq(
-            conditionalTokens.balanceOf(address(vault), yesPositionId),
+            ctfAdapter.balanceOf(address(vault), yesPositionId),
             0,
             "mergePositions did not burn the vault's YES outcome token"
         );
         assertEq(
-            conditionalTokens.balanceOf(address(vault), noPositionId),
+            ctfAdapter.balanceOf(address(vault), noPositionId),
             0,
             "mergePositions did not burn the vault's NO outcome token"
         );
         assertEq(
-            usdc.balanceOf(attacker), attackerUsdcBefore, "a trading-key split/merge round trip leaked USDC to attacker"
+            pmct.balanceOf(attacker), attackerPmctBefore, "a trading-key split/merge round trip leaked PMCT to attacker"
+        );
+        assertEq(
+            usdc.balanceOf(attacker),
+            attackerUsdcBefore,
+            "a trading-key split/merge round trip leaked USDC to attacker"
         );
 
         // `redeemPositions` likewise takes no recipient parameter — the CTF
@@ -547,6 +602,14 @@ contract VaultAccessControlTest is Test {
         vm.prank(tradingKey);
         vm.expectRevert(notOwner);
         vault.unwrapCollateral(1);
+
+        // V2 retrofit (Wave B) — the trading key cannot touch the new CTF
+        // adapter mutator. setCtfAdapter is owner-only config admin: an
+        // attacker who controlled it could redirect PMCT + CTF allowances
+        // to a hostile adapter (chosen-adapter allowance hijack).
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setCtfAdapter(attacker);
 
         // Phase 4 cancellation entrypoints — the trading key IS authorized,
         // so the assertion shifts from "reverts" to "succeeds AND moves no
