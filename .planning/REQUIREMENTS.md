@@ -53,9 +53,9 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### Loss Guardrails
 
-- [ ] **GRD-01**: The vault enforces a per-epoch cap on net USDC deployed into trades
-- [ ] **GRD-02**: The vault tracks cumulative realized USDC loss and auto-pauses trading when it exceeds an owner-set threshold
-- [ ] **GRD-03**: The owner can configure the price band, fee cap, per-epoch net-USDC cap, and realized-loss threshold
+- [ ] **GRD-01**: The vault enforces a per-epoch cap on net PMCT deployed into trades
+- [ ] **GRD-02**: The vault tracks cumulative realized PMCT loss and auto-pauses trading-key signing when it exceeds an owner-set threshold (owner withdrawal continues to function during the pause)
+- [ ] **GRD-03**: The owner can configure the per-market price band (lower + upper bound), per-epoch net-PMCT cap, realized-loss threshold, and epoch length (fee cap dropped — V2 Orders have no `feeRateBps`; fee defense moved to off-chain monitoring per Phase 4 V2 delta §9.4)
 - [ ] **GRD-04**: The owner can reset the loss circuit breaker and unpause trading after review
 
 ### Deployment & Configuration
@@ -124,11 +124,11 @@ Which phases cover which requirements. Populated during roadmap creation.
 | CLOB-04 | Phase 4 | Complete |
 | CLOB-05 | Phase 4 | Complete |
 | CLOB-06 | Phase 4 | Complete |
-| CLOB-03 | Phase 5 | Pending |
-| GRD-01 | Phase 5 | Pending |
-| GRD-02 | Phase 5 | Pending |
-| GRD-03 | Phase 5 | Pending |
-| GRD-04 | Phase 5 | Pending |
+| CLOB-03 | Phase 5.1 | Pending |
+| GRD-01 | Phase 5.1 | Pending |
+| GRD-02 | Phase 5.1 | Pending |
+| GRD-03 | Phase 5.1 | Pending |
+| GRD-04 | Phase 5.1 | Pending |
 | DEPL-01 | Phase 6 | Pending |
 | DEPL-02 | Phase 6 | Pending |
 | QUAL-01 | Phase 7 | Pending |
@@ -136,7 +136,7 @@ Which phases cover which requirements. Populated during roadmap creation.
 | QUAL-03 | Phase 7 | Pending |
 | NEGR-01 | v2 milestone | Deferred (multi-outcome / NegRiskCtfExchangeV2 — out of v1 scope) |
 | NEGR-02 | v2 milestone | Deferred (NegRiskAdapter — out of v1 scope) |
-| REGR-01 | v2 milestone | Deferred (on-chain order pre-registration — documented v2 fallback only; V2 CLOB API accepts the live-validation blob, so this is not built in v1) |
+| REGR-01 | killed | Killed 2026-05-23 — on-chain order pre-registration cannot fit the <200ms latency budget; live validation is the sole path |
 
 **Coverage:**
 - v1 requirements: 33 total (the itemized list contains 33; the earlier "27" header count was inaccurate — categories sum to CUST 3 + WTHD 3 + ACCS 6 + WHTL 3 + CLOB 6 + CTFA 3 + GRD 4 + DEPL 2 + QUAL 3 = 33)

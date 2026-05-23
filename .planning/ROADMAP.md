@@ -28,6 +28,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault (completed 2026-05-22)
 - [x] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker on CTF Exchange V2 with PMCT collateral and `pauseUser` as the bulk-invalidation primitive; orders validated live against the market whitelist at settlement (completed 2026-05-23, V2 retargeted 2026-05-23)
 - [x] **Phase 5: Settlement-Mechanics Spike** - Fork-trace how V2 matchOrders moves PMCT and outcome tokens to/from the vault; resolves the hook-asymmetry and atomicity unknowns gating the loss-guardrails design (deferred to Phase 5.1) (completed 2026-05-23)
+- [ ] **Phase 5.1: Loss Guardrails** - On-chain economic-loss bounding: per-market price band, per-epoch net-PMCT-deployed cap, realized-loss tracking + circuit breaker; must ship before live CLOB activity (promoted from deferred to blocking v1 after 2026-05-23 strategy clarification)
 - [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
 - [ ] **Phase 7: Security-Review Preparation** - Invariant tests, fork integration coverage, NatSpec, and threat-model documentation ready for external audit
 
@@ -108,6 +109,20 @@ Decimal phases appear between their surrounding integers in numeric order.
   - [x] 05-01-PLAN.md — Settlement-hook trace fork test (test/integration/SettlementHookTrace.t.sol with TracingVault subclass + four canonical tests)
   - [x] 05-02-PLAN.md — Spike decision doc (05-SPIKE-NOTES.md) + SC #3 no-prod-code git-diff guard
 
+### Phase 5.1: Loss Guardrails
+**Goal**: On-chain economic-loss bounding for the CLOB-maker surface: every order's implied price is validated against an owner-configured per-market price band, a per-epoch net-PMCT-deployed counter caps capital at risk per window, and a realized-loss circuit breaker auto-pauses trading-key activity when cumulative losses exceed an owner-set threshold. The owner can reset the breaker and unpause after review.
+**Mode:** mvp
+**Depends on**: Phase 5 (settlement-spike findings — Hook-Fire Matrix + storage-primitive prescriptions in `05-SPIKE-NOTES.md`)
+**Requirements**: CLOB-03, GRD-01, GRD-02, GRD-03, GRD-04
+**Success Criteria** (what must be TRUE):
+  1. `isValidSignature` validates each order's implied price (`takerAmount / makerAmount` for BUY; inverse for SELL) against the configured per-market price band; orders outside the band cause the function to return `bytes4(0)`. A unit test covers BUY-side over-the-cap, SELL-side under-the-floor, and in-band acceptance for both sides.
+  2. `isValidSignature` updates a per-epoch net-PMCT-deployed counter on BUY-side validation; orders that would push the counter past the owner-set cap cause the function to return `bytes4(0)`. The counter resets at epoch boundaries (epoch length owner-configurable). A unit test asserts the cap blocks the (N+1)th order in an epoch.
+  3. The vault tracks cumulative realized loss across all closed positions (or, per the SPIKE-NOTES prescription, the chosen proxy). The trigger mechanism for SELL-side accounting is resolved per the Phase 5 settlement-trace finding that V2 SELL fills fire zero `onERC1155Received` callbacks on the vault. A unit test asserts loss tracking accumulates correctly across a BUY → SELL round-trip at a loss.
+  4. When cumulative realized loss crosses the owner-set threshold, `isValidSignature` returns `bytes4(0)` for all subsequent trading-key orders until the owner calls a `resetLossBreaker()` function; redemption and owner withdrawal continue to function (the breaker pauses trading-key signing only, not owner asset recovery). A unit test asserts the auto-pause + owner-reset cycle.
+  5. The owner can configure: per-market price band (lower + upper bounds, in basis-points or fixed-point), per-epoch PMCT cap, realized-loss threshold, epoch length. All setters are `onlyOwner` + emit events. A unit test asserts non-owner setter calls revert and that configuration changes take effect on the next `isValidSignature` call.
+  6. Loss-guardrail invariants hold across fuzzed sequences (handler-based, 256x64): per-epoch counter never exceeds cap; realized-loss counter is monotonically non-decreasing; reset only happens via owner action; vault PMCT balance never goes negative.
+**Plans**: TBD (planner generates from research)
+
 ### Phase 6: Factory & Deployment
 **Goal**: An owner can deploy their own isolated vault through a minimal factory, with all Polymarket integration addresses owner-configurable so the vault survives Exchange redeployment.
 **Mode:** mvp
@@ -142,6 +157,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
 | 4. EIP-1271 CLOB Order Validation | 6/3 | Complete    | 2026-05-23 |
-| 5. Loss Guardrails | 2/2 | Complete   | 2026-05-23 |
+| 5. Settlement-Mechanics Spike | 2/2 | Complete   | 2026-05-23 |
+| 5.1. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
