@@ -1438,7 +1438,11 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///              `feeRateBps` field; defence shifts to off-chain
     ///              monitoring (see 04-V2-DELTA.md §9.4). Step number
     ///              retained so steps 8 and 9 keep their positions.
-    ///           8. [Phase 5 insertion point — DO NOT add code here in Phase 4]
+    ///           8. Phase 5.1 loss guardrails (sub-steps in cheapest-first order):
+    ///              8a. loss-breaker gate (CLOB-03/GRD-02 — trip set by recordFillSettlement)
+    ///              8b. zero-amount guard (Pitfall 2 — prevents division-by-zero in 8c)
+    ///              8c. per-tokenId price band (CLOB-03 — Side-branched per Pitfall 4)
+    ///              8d. per-epoch PMCT cap (GRD-01 — lazy view-only rollover per D-07)
     ///           9. return the EIP-1271 magic value
     ///
     ///         The 9-step shape is APPEND-ONLY at step 8 — Phase 5 must not
@@ -1493,7 +1497,57 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         // retained so the 9-step scaffolding is visibly append-only at
         // step 8 for Phase 5.
 
-        // Step 8: [Phase 5 - price band + guardrails - insertion point; DO NOT add code here in Phase 4]
+        // === Step 8: Phase 5.1 loss guardrails (CLOB-03 / GRD-01 / GRD-02) ===
+
+        // 8a: Circuit breaker (one SLOAD; fail fast).
+        if (lossBreakerTripped) return bytes4(0);
+
+        // 8b: Zero-amount guard. Required BEFORE 8c so the division in 8c
+        //     cannot panic on a zero denominator (Pitfall 2).
+        if (order.makerAmount == 0 || order.takerAmount == 0) return bytes4(0);
+
+        // 8c: Per-tokenId price band (CLOB-03). One SLOAD per order.
+        //     Opt-in: an unconfigured band is a pass-through (D-02 specifics).
+        //     Side-branched per Pitfall 4 — BUY: impliedBps = maker*10000/taker;
+        //     SELL: impliedBps = taker*10000/maker (the PMCT leg is the
+        //     numerator in either case, so a single formula direction would
+        //     silently mis-validate one side).
+        PriceBand memory band = _priceBands[order.tokenId];
+        if (band.configured) {
+            uint256 impliedBps = order.side == Side.BUY
+                ? (order.makerAmount * 10000) / order.takerAmount
+                : (order.takerAmount * 10000) / order.makerAmount;
+            if (impliedBps < band.lowerBp || impliedBps > band.upperBp) {
+                return bytes4(0);
+            }
+        }
+
+        // 8d: Per-epoch PMCT deployment cap (GRD-01). View-only enforcement
+        //     against the (possibly stale) accumulator with lazy view-mode
+        //     rollover per D-07 — the SSTORE happens in the next
+        //     recordFillSettlement, not here (isValidSignature is view).
+        //
+        //     If epochCap == 0 the gate is disabled (no cap configured).
+        //     If _epochState.length == 0 the lazy-rollover branch is skipped
+        //     and the accumulator is treated as-is (epochs disabled but cap
+        //     still enforced against the lifetime accumulator).
+        if (epochCap != 0) {
+            EpochState memory es = _epochState;
+            uint128 effectiveNetDeployed = es.netDeployed;
+            if (es.length != 0 && block.timestamp >= uint256(es.startTime) + uint256(es.length)) {
+                effectiveNetDeployed = 0; // D-07: view-only rollover; no SSTORE
+            }
+            uint256 proposed;
+            if (order.side == Side.BUY) {
+                proposed = uint256(effectiveNetDeployed) + order.makerAmount;
+            } else {
+                // SELL nets the accumulator down. Clamp at zero.
+                proposed = order.takerAmount >= effectiveNetDeployed
+                    ? 0
+                    : uint256(effectiveNetDeployed) - order.takerAmount;
+            }
+            if (proposed > epochCap) return bytes4(0);
+        }
 
         // Step 9: every gate green.
         return EIP1271_MAGIC_VALUE;
