@@ -203,10 +203,10 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         vault's owner-set fee ceiling can never exceed the ceiling the
     ///         Exchange itself enforces.
     error FeeCapExceedsExchangeMax(uint256 cap);
-    /// @notice Thrown when `cancelOrders` / `incrementNonce` is called before
-    ///         the owner has configured the Exchange address. Surfaces a typed
-    ///         vault-side error so callers can distinguish "vault not wired"
-    ///         from an opaque inner Exchange failure.
+    /// @notice Thrown when `pauseUserOnExchange` / `unpauseUserOnExchange` is
+    ///         called before the owner has configured the Exchange address.
+    ///         Surfaces a typed vault-side error so callers can distinguish
+    ///         "vault not wired" from an opaque inner Exchange failure.
     error ExchangeNotSet();
     /// @notice Thrown when `setExchange` is called before the owner has
     ///         configured PMCT (the V2 trading collateral). Granting an
@@ -834,65 +834,72 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         emit PositionsRedeemed(conditionId);
     }
 
-    /// @notice Cancels a batch of the vault's open Polymarket CLOB orders by
-    ///         routing them to the configured Exchange. Callable by the
-    ///         OWNER or the TRADING KEY (CLOB-06).
-    /// @dev    NOT `paused`-gated — cancellation is the load-bearing defensive
-    ///         primitive: the owner needs it for incident response (e.g.
-    ///         cancel open orders on a market that was just de-whitelisted)
-    ///         and the trading key needs it for normal book management.
-    ///         Leaving it open while paused is safe because cancellation
-    ///         invalidates only the vault's own orders and has no
-    ///         asset-movement path; the `Order` struct has no recipient
-    ///         field and the Exchange's `_cancelOrder` (verified
-    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Trading.sol
-    ///         line 55) is metadata-only with no token transfers.
+    /// @notice Bulk-invalidates every open Polymarket CLOB order the vault
+    ///         has on the Exchange by self-pausing at V2's per-user pause
+    ///         mixin (CLOB-06, V2 retarget). Callable by the TRADING KEY or
+    ///         the OWNER — asymmetric with `unpauseUserOnExchange`, which
+    ///         is owner-only.
+    /// @dev    V2 replaced V1's `cancelOrder` / `cancelOrders` /
+    ///         `incrementNonce` surface with a single per-user pause
+    ///         primitive (`UserPausable.sol:27-32` in V2 source) — there is
+    ///         no per-order revocation in V2. After this call the vault
+    ///         enters a pending-pause state for `userPauseBlockInterval`
+    ///         blocks (default 100, ~3 min on Polygon); from then on the
+    ///         Exchange's `_validateOrder` (`Trading.sol:62`) rejects every
+    ///         order with `UserIsPaused()`. All the vault's open orders
+    ///         stop validating at once.
     ///
-    ///         The Exchange enforces `msg.sender == order.maker` per
-    ///         cancelled order; the vault IS the maker on every order it
-    ///         produces, so the vault MUST be the caller. This is the
-    ///         Pitfall 8 / T-04-16 guard: routing through this function
-    ///         (not the trading-key EOA calling the Exchange directly)
-    ///         makes the vault the caller.
+    ///         Asymmetric gating — INTENTIONAL. Pause is the
+    ///         damage-stopping primitive: a compromised trading key can
+    ///         self-pause to halt further losses. Unpause is the
+    ///         damage-resuming primitive: only the withdrawal key (owner)
+    ///         may bring trading back online, so a compromised trading key
+    ///         that paused cannot silently undo its own pause. This is
+    ///         strictly STRONGER than V1's `incrementNonce`, which let the
+    ///         trading key both bulk-cancel AND silently undo the
+    ///         bulk-cancel by signing a new nonce.
     ///
-    ///         `nonReentrant` is defence-in-depth: cancellation is
-    ///         metadata-only on the Exchange side, so the reentrancy surface
-    ///         is theoretical — the guard mirrors the Phase 3 precedent on
-    ///         `redeemPositions` for consistency.
+    ///         NOT `paused`-gated — pause-on-exchange is the load-bearing
+    ///         defensive primitive during an incident; the vault's own
+    ///         emergency-pause flag must not lock callers out of it.
+    ///         Leaving it open while `paused` is safe because pauseUser is
+    ///         metadata-only on the V2 Exchange (no token transfers, no
+    ///         recipient parameter).
     ///
-    ///         The dual-caller gate inlines the same pattern as
-    ///         `redeemPositions` and reuses the existing
-    ///         `NotTradingKeyOrOwner` error. The trading key has the same
-    ///         call surface as the owner here (per 04-CONTEXT.md decision —
-    ///         cancellation can only invalidate the vault's own orders, so
-    ///         there is no exfiltration vector to gate against).
-    /// @param  orders The batch of orders to cancel. Reverts `ExchangeNotSet`
-    ///                when the Exchange address has not been configured.
-    function cancelOrders(Order[] calldata orders) external nonReentrant {
+    ///         The Exchange enforces `msg.sender == user` (it pauses
+    ///         `msg.sender`'s open orders); the vault IS the maker on every
+    ///         order it produces, so the vault MUST be the caller. Routing
+    ///         through this function (not the trading-key EOA calling the
+    ///         Exchange directly) makes the vault the caller — Pitfall 8 /
+    ///         T-04-16 guard preserved across V1→V2.
+    ///
+    ///         `nonReentrant` is defence-in-depth: pauseUser is a pure
+    ///         storage write with no callback surface, but the guard
+    ///         mirrors the Phase 3 precedent on `redeemPositions` for
+    ///         consistency.
+    function pauseUserOnExchange() external nonReentrant {
         if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
         if (exchange == address(0)) revert ExchangeNotSet();
-        IExchange(exchange).cancelOrders(orders);
+        IExchange(exchange).pauseUser();
     }
 
-    /// @notice Bulk-invalidates every open Polymarket CLOB order owned by
-    ///         the vault by incrementing the Exchange's per-maker nonce
-    ///         (CLOB-06). Callable by the OWNER or the TRADING KEY.
-    /// @dev    Same dual-caller gate, same `ExchangeNotSet` guard, same
-    ///         NOT-pause-gated rationale as `cancelOrders`. The Exchange's
-    ///         `incrementNonce` operates on `nonces[msg.sender]` (verified
-    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/NonceManager.sol
-    ///         line 9-11), so the vault MUST be the caller for the bulk
-    ///         invalidation to apply to the vault's own open orders — that
-    ///         invariant is satisfied because this function calls the
-    ///         Exchange directly with the vault as `msg.sender`.
+    /// @notice Resumes the vault's ability to have orders validated at the
+    ///         V2 Exchange after a prior `pauseUserOnExchange`. OWNER-ONLY.
+    /// @dev    Asymmetric with `pauseUserOnExchange` (which is
+    ///         trading-key-or-owner). The asymmetry is the V2 retrofit's
+    ///         hardening over V1's symmetric cancel-and-uncancel pattern:
+    ///         only the withdrawal key may resume trading. Source for the
+    ///         upstream primitive: `UserPausable.sol:35-38`.
     ///
-    ///         `nonReentrant` is defence-in-depth: the Exchange's
-    ///         `incrementNonce` is a pure storage write with no callback
-    ///         surface, but the guard mirrors the precedent for consistency.
-    function incrementNonce() external nonReentrant {
-        if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
+    ///         NOT `paused`-gated for the same reason as
+    ///         `pauseUserOnExchange` — owner control over the Exchange-side
+    ///         pause state must always be reachable.
+    ///
+    ///         `nonReentrant` is defence-in-depth (pure storage write on
+    ///         the Exchange side).
+    function unpauseUserOnExchange() external onlyOwner nonReentrant {
         if (exchange == address(0)) revert ExchangeNotSet();
-        IExchange(exchange).incrementNonce();
+        IExchange(exchange).unpauseUser();
     }
 
     /// @notice Returns whether a CTF `conditionId` is on the tradeable whitelist.
