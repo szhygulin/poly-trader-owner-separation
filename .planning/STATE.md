@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-23T00:48:22.052Z"
-last_activity: 2026-05-23 -- Phase 4 planning complete
+last_updated: "2026-05-23T02:51:17.501Z"
+last_activity: 2026-05-23
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 11
-  completed_plans: 8
+  completed_plans: 9
   percent: 43
 ---
 
@@ -20,16 +20,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 4 — eip 1271 clob order validation
+**Current focus:** Phase 04 — eip-1271-clob-order-validation
 
 ## Current Position
 
-Phase: 4
-Plan: Not started
+Phase: 04 (eip-1271-clob-order-validation) — EXECUTING
+Plan: 2 of 3
 Status: Ready to execute
-Last activity: 2026-05-23 -- Phase 4 planning complete
+Last activity: 2026-05-23
 
-Progress: [██████████] 100%
+Progress: [████████░░] 82%
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Progress: [██████████] 100%
 | Phase 03 P01 | 4 min | 2 tasks | 2 files |
 | Phase 03 P02 | 3min | 3 tasks | 2 files |
 | Phase 03 P03 | 4min | 2 tasks tasks | 3 files files |
+| Phase 04 P01 | 5 min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -79,6 +80,7 @@ Recent decisions affecting current work:
 - [Phase 02]: Phase 02: WHTL-03 scope split — Phase 2 ships only the whitelist query surface (impossible for trading key to influence, safe default false); consuming trading-path enforcement is Phase 3 (CTF) and Phase 4 (CLOB).
 - [Phase 03]: Phase 03 plan 02: trading-key CTF entrypoints — split/merge onlyTradingKey+nonReentrant, redeem dual-caller (trading key OR owner) with trading-key-only pause; collateral->CTF allowance self-managed by owner-only setters, no trading-key approve path.
 - [Phase ?]: Phase 03 plan 03: extended the WTHD-03 enumeration guard + test_NoTradingKeyEntrypoint with the five Phase 3 mutators (split/merge/redeem entrypoints proven recipient-free via a real round trip), and added the CtfValueConservation invariant — total economic value conserved exactly across 256x64 fuzzed trading-key split/merge sequences.
+- [Phase ?]: [Phase 04]: Phase 04 plan 01: scaffolded EIP-712 primitives (OrderStructs verbatim from cloned Exchange, OrderHashLib pure with no address(this), IExchange minimal four-function surface); type-string parity locked offline by 4 unit tests so a byte-shift trips before Plan 03 Polygon-fork test.
 
 ### Pending Todos
 
@@ -105,6 +107,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-22T21:50:59.481Z
+Last session: 2026-05-23T02:51:06.275Z
 Stopped at: Completed 02-01-PLAN.md
 Resume file: None
