@@ -18,10 +18,16 @@ import { MockExchange } from "./mocks/MockExchange.sol";
 ///         instances let the "reconfig revokes old, grants new" assertion be
 ///         direct: after the second `setExchange` the OLD exchange must hold
 ///         zero allowance and the NEW exchange must hold max.
+/// @dev    V2 retrofit (Wave A): the Exchange-side allowance now sits on PMCT
+///         (the V2 trading collateral) rather than the underlying. setUp
+///         configures a PMCT mock and the tests assert allowance against
+///         `pmct`, not `usdc`. `setExchange` reverts `PmctNotSet` if PMCT is
+///         not yet configured.
 contract VaultExchangeConfigTest is Test {
     PolymarketVault internal vault;
     MockConditionalTokens internal ctf;
     MockERC20 internal usdc;
+    MockERC20 internal pmct;
     MockExchange internal exchange1;
     MockExchange internal exchange2;
 
@@ -36,6 +42,7 @@ contract VaultExchangeConfigTest is Test {
 
     function setUp() public {
         usdc = new MockERC20();
+        pmct = new MockERC20();
         ctf = new MockConditionalTokens();
         exchange1 = new MockExchange();
         exchange2 = new MockExchange();
@@ -46,10 +53,14 @@ contract VaultExchangeConfigTest is Test {
 
     /// @notice setExchange — owner can set; non-owner (attacker) and the
     ///         trading key are both rejected with `OwnableUnauthorizedAccount`.
+    /// @dev    V2 retrofit: PMCT must be configured first; otherwise
+    ///         setExchange reverts `PmctNotSet`.
     function test_SetExchange_AccessControl() public {
-        // owner can set
-        vm.prank(owner);
+        // owner can set — PMCT must be configured first under V2.
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
         vault.setExchange(address(exchange1));
+        vm.stopPrank();
         assertEq(vault.exchange(), address(exchange1), "owner setExchange did not stick");
 
         // attacker — non-owner
@@ -65,26 +76,32 @@ contract VaultExchangeConfigTest is Test {
 
     /// @notice setExchange — the first call emits `ExchangeSet(0, new)`.
     function test_SetExchange_EmitsEvent() public {
+        vm.prank(owner);
+        vault.setPmct(address(pmct));
         vm.expectEmit(true, true, false, true, address(vault));
         emit ExchangeSet(address(0), address(exchange1));
         vm.prank(owner);
         vault.setExchange(address(exchange1));
     }
 
-    /// @notice setExchange — after configuring collateral + CTF + exchange,
-    ///         the configured Exchange holds max USDC allowance AND the
-    ///         vault's ERC-1155 setApprovalForAll on the CTF.
+    /// @notice setExchange — after configuring PMCT + CTF + exchange, the
+    ///         configured Exchange holds max PMCT allowance AND the vault's
+    ///         ERC-1155 setApprovalForAll on the CTF.
+    /// @dev    V2 retrofit: the Exchange-side allowance lives on PMCT (the
+    ///         V2 trading collateral) — not the underlying USDC. The
+    ///         underlying USDC is a separate slot that flows through the
+    ///         CollateralOnramp wrap path, never directly to the Exchange.
     function test_SetExchange_GrantsAllowances() public {
         vm.startPrank(owner);
-        vault.setCollateral(address(usdc));
+        vault.setPmct(address(pmct));
         vault.setConditionalTokens(address(ctf));
         vault.setExchange(address(exchange1));
         vm.stopPrank();
 
         assertEq(
-            usdc.allowance(address(vault), address(exchange1)),
+            pmct.allowance(address(vault), address(exchange1)),
             type(uint256).max,
-            "USDC allowance to exchange1 not granted"
+            "PMCT allowance to exchange1 not granted"
         );
         assertTrue(
             IERC1155(address(ctf)).isApprovedForAll(address(vault), address(exchange1)),
@@ -97,11 +114,11 @@ contract VaultExchangeConfigTest is Test {
     ///         Pitfall 6).
     function test_SetExchange_RevokesOldAllowances() public {
         vm.startPrank(owner);
-        vault.setCollateral(address(usdc));
+        vault.setPmct(address(pmct));
         vault.setConditionalTokens(address(ctf));
         vault.setExchange(address(exchange1));
         // Confirm exchange1 is fully approved before the reconfig.
-        assertEq(usdc.allowance(address(vault), address(exchange1)), type(uint256).max);
+        assertEq(pmct.allowance(address(vault), address(exchange1)), type(uint256).max);
         assertTrue(IERC1155(address(ctf)).isApprovedForAll(address(vault), address(exchange1)));
 
         vault.setExchange(address(exchange2));
@@ -109,7 +126,7 @@ contract VaultExchangeConfigTest is Test {
 
         // OLD exchange: every allowance zeroed
         assertEq(
-            usdc.allowance(address(vault), address(exchange1)), 0, "OLD exchange USDC allowance was not revoked"
+            pmct.allowance(address(vault), address(exchange1)), 0, "OLD exchange PMCT allowance was not revoked"
         );
         assertFalse(
             IERC1155(address(ctf)).isApprovedForAll(address(vault), address(exchange1)),
@@ -117,9 +134,9 @@ contract VaultExchangeConfigTest is Test {
         );
         // NEW exchange: max grant
         assertEq(
-            usdc.allowance(address(vault), address(exchange2)),
+            pmct.allowance(address(vault), address(exchange2)),
             type(uint256).max,
-            "NEW exchange USDC allowance not granted"
+            "NEW exchange PMCT allowance not granted"
         );
         assertTrue(
             IERC1155(address(ctf)).isApprovedForAll(address(vault), address(exchange2)),
@@ -127,28 +144,46 @@ contract VaultExchangeConfigTest is Test {
         );
     }
 
-    /// @notice setExchange — when collateral AND conditionalTokens are both
-    ///         unconfigured, the call still succeeds and updates storage
-    ///         without any allowance side-effects (deferred grant — mirrors
-    ///         Phase 3 setConditionalTokens precedent).
-    function test_SetExchange_DeferredGrantWhenCollateralUnset() public {
-        // Neither collateral nor CTF is set in setUp.
-        vm.prank(owner);
+    /// @notice setExchange — when PMCT is configured but the CTF is not, the
+    ///         call still succeeds and grants the PMCT allowance; the CTF
+    ///         ERC-1155 approval is deferred until the CTF is configured.
+    ///         Under V2 the Exchange-side PMCT allowance has no deferral
+    ///         path — `PmctNotSet` reverts if PMCT is missing — so this
+    ///         test now only exercises the CTF-side deferral.
+    function test_SetExchange_DeferredGrantWhenCtfUnset() public {
+        // PMCT set, CTF unset.
+        vm.startPrank(owner);
+        vault.setPmct(address(pmct));
         vault.setExchange(address(exchange1));
+        vm.stopPrank();
         assertEq(vault.exchange(), address(exchange1), "exchange storage not updated");
-        // No allowance can have been granted to exchange1 because USDC and CTF
-        // are still zero — there is no `collateral` or `conditionalTokens` to
-        // call `forceApprove` / `setApprovalForAll` on.
-        //
-        // We additionally confirm that the call did not revert; reaching this
+        // PMCT was set so its Exchange allowance IS granted.
+        assertEq(
+            pmct.allowance(address(vault), address(exchange1)),
+            type(uint256).max,
+            "PMCT allowance to exchange1 not granted under partial config"
+        );
+        // CTF was unset so its setApprovalForAll on exchange1 is deferred. We
+        // additionally confirm that the call did not revert; reaching this
         // point already proves that.
+    }
+
+    /// @notice setExchange — reverts `PmctNotSet` when called before PMCT is
+    ///         configured (V2 retrofit).
+    function test_SetExchange_RevertsWhenPmctUnset() public {
+        // PMCT is intentionally not set in this test.
+        vm.prank(owner);
+        vm.expectRevert(PolymarketVault.PmctNotSet.selector);
+        vault.setExchange(address(exchange1));
+        // Storage must be unchanged.
+        assertEq(vault.exchange(), address(0), "exchange storage moved despite PmctNotSet revert");
     }
 
     /// @notice setExchange — passing `address(0)` to a configured vault
     ///         revokes the old exchange's allowances and clears storage.
     function test_SetExchange_ZeroAddressClearsIntegration() public {
         vm.startPrank(owner);
-        vault.setCollateral(address(usdc));
+        vault.setPmct(address(pmct));
         vault.setConditionalTokens(address(ctf));
         vault.setExchange(address(exchange1));
         vault.setExchange(address(0));
@@ -156,9 +191,9 @@ contract VaultExchangeConfigTest is Test {
 
         assertEq(vault.exchange(), address(0), "exchange storage not cleared");
         assertEq(
-            usdc.allowance(address(vault), address(exchange1)),
+            pmct.allowance(address(vault), address(exchange1)),
             0,
-            "old exchange USDC allowance not revoked on zero-set"
+            "old exchange PMCT allowance not revoked on zero-set"
         );
         assertFalse(
             IERC1155(address(ctf)).isApprovedForAll(address(vault), address(exchange1)),

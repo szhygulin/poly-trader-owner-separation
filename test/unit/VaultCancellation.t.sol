@@ -35,6 +35,7 @@ contract VaultCancellationTest is Test {
     PolymarketVault internal unconfiguredVault; // deliberately never calls setExchange
     MockConditionalTokens internal ctf;
     MockERC20 internal usdc;
+    MockERC20 internal pmct;
     MockExchange internal mockExchange;
 
     address internal owner = makeAddr("owner");
@@ -43,6 +44,7 @@ contract VaultCancellationTest is Test {
 
     function setUp() public {
         usdc = new MockERC20();
+        pmct = new MockERC20();
         ctf = new MockConditionalTokens();
         mockExchange = new MockExchange();
         vault = new PolymarketVault(owner, tradingKey);
@@ -51,9 +53,11 @@ contract VaultCancellationTest is Test {
         // Owner-wires the configured vault so cancelOrders / incrementNonce
         // have a target Exchange to route into. Mirrors the Plan 02
         // `VaultExchangeConfig.t.sol::setUp` pattern.
+        // V2 retrofit: PMCT must be set before setExchange.
         vm.startPrank(owner);
         vault.setCollateral(address(usdc));
         vault.setConditionalTokens(address(ctf));
+        vault.setPmct(address(pmct));
         vault.setExchange(address(mockExchange));
         vault.setMaxFeeRateBps(500);
         vm.stopPrank();

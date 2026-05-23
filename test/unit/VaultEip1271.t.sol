@@ -26,6 +26,7 @@ contract VaultEip1271Test is Test {
     PolymarketVault internal vault;
     MockConditionalTokens internal ctf;
     MockERC20 internal usdc;
+    MockERC20 internal pmct;
     MockExchange internal exchange;
 
     address internal owner = makeAddr("owner");
@@ -49,6 +50,7 @@ contract VaultEip1271Test is Test {
 
     function setUp() public {
         usdc = new MockERC20();
+        pmct = new MockERC20();
         ctf = new MockConditionalTokens();
         exchange = new MockExchange();
 
@@ -59,6 +61,8 @@ contract VaultEip1271Test is Test {
         vault.addMarket(CONDITION, YES_ID, NO_ID);
         vault.setCollateral(address(usdc));
         vault.setConditionalTokens(address(ctf));
+        // V2 retrofit: PMCT must be configured before setExchange.
+        vault.setPmct(address(pmct));
         vault.setExchange(address(exchange));
         vault.setMaxFeeRateBps(FEE_CAP);
         vm.stopPrank();

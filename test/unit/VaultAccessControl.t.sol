@@ -34,6 +34,7 @@ import { MockExchange } from "./mocks/MockExchange.sol";
 contract VaultAccessControlTest is Test {
     PolymarketVault internal vault;
     MockERC20 internal usdc;
+    MockERC20 internal pmct;
     MockERC1155 internal ctf;
     MockConditionalTokens internal conditionalTokens;
     MockExchange internal mockExchange;
@@ -57,6 +58,7 @@ contract VaultAccessControlTest is Test {
 
     function setUp() public {
         usdc = new MockERC20();
+        pmct = new MockERC20();
         ctf = new MockERC1155();
         conditionalTokens = new MockConditionalTokens();
         mockExchange = new MockExchange();
@@ -81,6 +83,9 @@ contract VaultAccessControlTest is Test {
         // this wiring the trading-key cancellation exercises in
         // `test_NoTradingKeyEntrypoint` and `test_NoTradingKeyAssetExfil_Phase4`
         // would revert `ExchangeNotSet` instead of testing the WTHD-03 property.
+        // V2 retrofit (Wave A): PMCT must be configured before setExchange.
+        vm.prank(owner);
+        vault.setPmct(address(pmct));
         vm.prank(owner);
         vault.setExchange(address(mockExchange));
         vm.prank(owner);

@@ -480,11 +480,18 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///                     which clears the integration (and zeroes the old
     ///                     Exchange's allowances).
     function setExchange(address newExchange) external onlyOwner {
+        // UNDER V2: the Exchange settles in PMCT (the V2 trading collateral
+        // at `0xC011…2DFB`), NOT in raw USDC. The vault MUST grant PMCT
+        // allowance to the Exchange. If PMCT is not yet configured, fail
+        // fast with a typed error — otherwise the next reconfig would attempt
+        // a `forceApprove` against `address(0)` PMCT.
+        if (newExchange != address(0) && pmct == address(0)) revert PmctNotSet();
+
         address oldExchange = exchange;
         // Revoke OLD allowances FIRST — T-04-07 / Pitfall 6.
         if (oldExchange != address(0)) {
-            if (address(collateral) != address(0)) {
-                collateral.forceApprove(oldExchange, 0);
+            if (pmct != address(0)) {
+                IERC20(pmct).forceApprove(oldExchange, 0);
             }
             if (address(conditionalTokens) != address(0)) {
                 IERC1155(address(conditionalTokens)).setApprovalForAll(oldExchange, false);
@@ -493,9 +500,8 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         exchange = newExchange;
         // Grant NEW allowances last — deferred when integrations are unset.
         if (newExchange != address(0)) {
-            if (address(collateral) != address(0)) {
-                collateral.forceApprove(newExchange, type(uint256).max);
-            }
+            // PMCT-must-be-set was enforced at function entry — safe to grant.
+            IERC20(pmct).forceApprove(newExchange, type(uint256).max);
             if (address(conditionalTokens) != address(0)) {
                 IERC1155(address(conditionalTokens)).setApprovalForAll(newExchange, true);
             }
