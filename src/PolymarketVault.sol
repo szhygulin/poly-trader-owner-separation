@@ -562,4 +562,78 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     function marketOf(uint256 tokenId) public view returns (bytes32) {
         return tokenToCondition[tokenId];
     }
+
+    /// @notice EIP-1271 entrypoint. The Polymarket CTF Exchange `staticcall`s
+    ///         this during `matchOrders` to verify the vault authorises a
+    ///         POLY_1271 order. Returns `EIP1271_MAGIC_VALUE` (`0x1626ba7e`)
+    ///         on success; returns `bytes4(0)` on every rejection path.
+    ///         NEVER reverts on a structured rejection (a revert would be
+    ///         caught by the Exchange's outer `SignatureCheckerLib` and
+    ///         produce the same logical "invalid" result, but returning a
+    ///         non-magic value is the canonical EIP-1271 contract and lets
+    ///         unit tests assert which gate fired).
+    /// @dev    MUST remain `external view` forever. Any SSTORE / non-view
+    ///         external call inside this function reverts under staticcall
+    ///         and silently rejects every order at the Exchange (Pitfall 3
+    ///         of 04-RESEARCH — the compiler enforces the `view` discipline).
+    ///
+    ///         Nine-step flow — cheapest checks first, storage reads later:
+    ///           1. decode signature blob into (Order, tradingKeySig)
+    ///           2. recompute EIP-712 hash via OrderHashLib against the
+    ///              configured Exchange + chainId; reject on mismatch (T-04-03)
+    ///           3. maker/signer/signatureType discipline (must be vault-as-self,
+    ///              POLY_1271)
+    ///           4. emergency pause stops new settlements
+    ///           5. trading-key authorisation — zero-check BEFORE recover
+    ///              (T-04-05 / Pitfall 5: a revoked trading key (== address(0))
+    ///              must reject regardless of how ECDSA.recover behaves on the
+    ///              supplied sig — without the explicit `tk == address(0)`
+    ///              guard a malformed sig that recovers to address(0) would
+    ///              equal the revoked `tradingKey`, validating arbitrary orders)
+    ///           6. market-whitelist gate on `order.tokenId` (CLOB-02)
+    ///           7. fee-rate cap (CLOB-04)
+    ///           8. [Phase 5 insertion point — DO NOT add code here in Phase 4]
+    ///           9. return the EIP-1271 magic value
+    ///
+    ///         The 9-step shape is APPEND-ONLY at step 8 — Phase 5 must not
+    ///         reshape steps 1-7 or step 9 when it inserts price-band +
+    ///         guardrail checks.
+    /// @param  hash      the 32-byte order hash the Exchange computed
+    /// @param  signature the vault's blob format `abi.encode(Order, tradingKeySig)`
+    /// @return `EIP1271_MAGIC_VALUE` if every gate passes; `bytes4(0)` otherwise
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4) {
+        // Step 1: decode the vault's blob format. `bytes calldata` -> memory
+        // decode is lossless (Pitfall A5 / round-trip safe).
+        (Order memory order, bytes memory tradingKeySig) = abi.decode(signature, (Order, bytes));
+
+        // Step 2: recompute the EIP-712 order hash against the configured
+        // Exchange (T-04-03 / Pitfall 2: NEVER pass address(this) here).
+        if (OrderHashLib.hashOrder(order, exchange, block.chainid) != hash) return bytes4(0);
+
+        // Step 3: maker / signer / signatureType discipline.
+        if (order.maker != address(this)) return bytes4(0);
+        if (order.signer != address(this)) return bytes4(0);
+        if (order.signatureType != SignatureType.POLY_1271) return bytes4(0);
+
+        // Step 4: emergency pause.
+        if (paused) return bytes4(0);
+
+        // Step 5: trading-key authorisation (CLOB-05). Zero-check FIRST
+        // (T-04-05 / Pitfall 5) so a revoked role cannot validate via
+        // malformed sigs that recover to address(0).
+        address tk = tradingKey;
+        if (tk == address(0)) return bytes4(0);
+        if (ECDSA.recover(hash, tradingKeySig) != tk) return bytes4(0);
+
+        // Step 6: market whitelist (CLOB-02). Re-uses the Phase 2 reverse index.
+        if (!isTokenWhitelisted(order.tokenId)) return bytes4(0);
+
+        // Step 7: fee-rate cap (CLOB-04 / T-04-10).
+        if (order.feeRateBps > maxFeeRateBps) return bytes4(0);
+
+        // Step 8: [Phase 5 - price band + guardrails - insertion point; DO NOT add code here in Phase 4]
+
+        // Step 9: every gate green.
+        return EIP1271_MAGIC_VALUE;
+    }
 }
