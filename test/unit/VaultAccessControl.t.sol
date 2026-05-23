@@ -252,6 +252,11 @@ contract VaultAccessControlTest is Test {
     ///         | setMaxFeeRateBps(uint256)         | onlyOwner         | no       |
     ///         | cancelOrders(Order[])             | tradingKey-or-owner| no      |
     ///         | incrementNonce()                  | tradingKey-or-owner| no      |
+    ///         | setPmct(address)                  | onlyOwner         | no       |
+    ///         | setCollateralOnramp(address)      | onlyOwner         | no       |
+    ///         | setCollateralOfframp(address)     | onlyOwner         | no       |
+    ///         | wrapCollateral(uint256)           | onlyOwner         | no       |
+    ///         | unwrapCollateral(uint256)         | onlyOwner         | no       |
     ///         | isValidSignature(bytes32,bytes)   | external view     | no       |
     ///         | onERC1155Received(...)            | receiver-hook     | no       |
     ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
@@ -290,6 +295,20 @@ contract VaultAccessControlTest is Test {
     ///         is `external view`: the EVM staticcall context forbids
     ///         state writes (Pitfall 3 of 04-RESEARCH), so it cannot move
     ///         assets by construction.
+    ///
+    ///         V2 retrofit (Wave A) added FIVE owner-only collateral-model
+    ///         mutators: `setPmct`, `setCollateralOnramp`,
+    ///         `setCollateralOfframp`, `wrapCollateral`, `unwrapCollateral`.
+    ///         All are owner-gated; the trading key has ZERO callable path
+    ///         to any of them. wrap/unwrap are owner-only because
+    ///         converting between asset forms (USDC.e <-> PMCT) is a custody
+    ///         decision, not a trading decision — the structural withdrawal-
+    ///         key-only-can-move-value guarantee is preserved. None takes an
+    ///         external recipient: wrap/unwrap call the configured onramp /
+    ///         offramp with `address(this)` as the recipient, so the wrapped /
+    ///         unwrapped asset lands back in the vault. The three setters are
+    ///         config admin (storage / allowance updates) and have no
+    ///         asset-movement path at all.
     ///
     ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
     ///         delegatecall, no `approve`, no `setApprovalForAll`). The three
@@ -502,6 +521,32 @@ contract VaultAccessControlTest is Test {
         vm.prank(tradingKey);
         vm.expectRevert(notOwner);
         vault.setMaxFeeRateBps(2000);
+
+        // V2 retrofit (Wave A) — the trading key cannot touch the new
+        // collateral-model mutators. setPmct / setCollateralOnramp /
+        // setCollateralOfframp are owner-only config admin (an attacker who
+        // controlled them could redirect allowances to a hostile contract).
+        // wrapCollateral / unwrapCollateral are owner-only custody decisions
+        // (form-conversion between USDC.e and PMCT is custody, not trading).
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setPmct(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setCollateralOnramp(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setCollateralOfframp(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.wrapCollateral(1);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.unwrapCollateral(1);
 
         // Phase 4 cancellation entrypoints — the trading key IS authorized,
         // so the assertion shifts from "reverts" to "succeeds AND moves no
