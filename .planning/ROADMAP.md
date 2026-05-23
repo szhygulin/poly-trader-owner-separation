@@ -121,7 +121,10 @@ Decimal phases appear between their surrounding integers in numeric order.
   4. When cumulative realized loss crosses the owner-set threshold, `isValidSignature` returns `bytes4(0)` for all subsequent trading-key orders until the owner calls a `resetLossBreaker()` function; redemption and owner withdrawal continue to function (the breaker pauses trading-key signing only, not owner asset recovery). A unit test asserts the auto-pause + owner-reset cycle.
   5. The owner can configure: per-market price band (lower + upper bounds, in basis-points or fixed-point), per-epoch PMCT cap, realized-loss threshold, epoch length. All setters are `onlyOwner` + emit events. A unit test asserts non-owner setter calls revert and that configuration changes take effect on the next `isValidSignature` call.
   6. Loss-guardrail invariants hold across fuzzed sequences (handler-based, 256x64): per-epoch counter never exceeds cap; realized-loss counter is monotonically non-decreasing; reset only happens via owner action; vault PMCT balance never goes negative.
-**Plans**: TBD (planner generates from research)
+**Plans:** 3 plans
+  - [ ] 05.1-01-PLAN.md — Storage, owner setters, step-8 sub-steps 8a/8b/8c/8d (production code, compile-only)
+  - [ ] 05.1-02-PLAN.md — Unit tests: every setter + step-8 gate + replay protection + breaker auto-trip/reset (test/unit/VaultLossGuardrails.t.sol)
+  - [ ] 05.1-03-PLAN.md — Handler-based invariant suite (256x64, 5 invariants) + WTHD-03 enumeration extension + load-bearing no-new-trading-key-entrypoint sentinel
 
 ### Phase 6: Factory & Deployment
 **Goal**: An owner can deploy their own isolated vault through a minimal factory, with all Polymarket integration addresses owner-configurable so the vault survives Exchange redeployment.
@@ -158,6 +161,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
 | 4. EIP-1271 CLOB Order Validation | 6/3 | Complete    | 2026-05-23 |
 | 5. Settlement-Mechanics Spike | 2/2 | Complete   | 2026-05-23 |
-| 5.1. Loss Guardrails | 0/TBD | Not started | - |
+| 5.1. Loss Guardrails | 0/3 | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
