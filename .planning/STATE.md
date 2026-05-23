@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-23T02:51:17.501Z"
+last_updated: "2026-05-23T03:02:43.543Z"
 last_activity: 2026-05-23
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 11
-  completed_plans: 9
+  completed_plans: 10
   percent: 43
 ---
 
@@ -25,11 +25,11 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 ## Current Position
 
 Phase: 04 (eip-1271-clob-order-validation) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-05-23
 
-Progress: [████████░░] 82%
+Progress: [█████████░] 91%
 
 ## Performance Metrics
 
@@ -62,6 +62,7 @@ Progress: [████████░░] 82%
 | Phase 03 P02 | 3min | 3 tasks | 2 files |
 | Phase 03 P03 | 4min | 2 tasks tasks | 3 files files |
 | Phase 04 P01 | 5 min | 3 tasks | 4 files |
+| Phase 04 P02 | 12 min | 2 tasks tasks | 4 files files |
 
 ## Accumulated Context
 
@@ -81,6 +82,7 @@ Recent decisions affecting current work:
 - [Phase 03]: Phase 03 plan 02: trading-key CTF entrypoints — split/merge onlyTradingKey+nonReentrant, redeem dual-caller (trading key OR owner) with trading-key-only pause; collateral->CTF allowance self-managed by owner-only setters, no trading-key approve path.
 - [Phase ?]: Phase 03 plan 03: extended the WTHD-03 enumeration guard + test_NoTradingKeyEntrypoint with the five Phase 3 mutators (split/merge/redeem entrypoints proven recipient-free via a real round trip), and added the CtfValueConservation invariant — total economic value conserved exactly across 256x64 fuzzed trading-key split/merge sequences.
 - [Phase ?]: [Phase 04]: Phase 04 plan 01: scaffolded EIP-712 primitives (OrderStructs verbatim from cloned Exchange, OrderHashLib pure with no address(this), IExchange minimal four-function surface); type-string parity locked offline by 4 unit tests so a byte-shift trips before Plan 03 Polygon-fork test.
+- [Phase ?]: [Phase 04]: Phase 04 plan 02: isValidSignature 9-step external view (Pitfall 3 staticcall-safe by compiler enforcement), step-5 zero-check before ECDSA.recover (Pitfall 5), setExchange revoke-then-grant scoped allowances (Pitfall 6), setMaxFeeRateBps cap-of-cap at 1000 bps (Exchange MAX_FEE_RATE_BIPS); Phase 5 inserts at step 8.
 
 ### Pending Todos
 
@@ -107,6 +109,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-23T02:51:06.275Z
+Last session: 2026-05-23T03:02:28.938Z
 Stopped at: Completed 02-01-PLAN.md
 Resume file: None

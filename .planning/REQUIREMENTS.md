@@ -36,11 +36,11 @@ Requirements for the initial release. Each maps to exactly one roadmap phase.
 
 ### CLOB Trading
 
-- [ ] **CLOB-01**: The vault implements EIP-1271 `isValidSignature` so it can act as a `POLY_1271` maker on the Polymarket CTF Exchange
-- [ ] **CLOB-02**: Each CLOB order is validated against the market whitelist before it can settle
+- [x] **CLOB-01**: The vault implements EIP-1271 `isValidSignature` so it can act as a `POLY_1271` maker on the Polymarket CTF Exchange
+- [x] **CLOB-02**: Each CLOB order is validated against the market whitelist before it can settle
 - [ ] **CLOB-03**: Each CLOB order's implied price is validated against the configured price band before it can settle
-- [ ] **CLOB-04**: Each CLOB order's `feeRateBps` is validated against the configured fee cap before it can settle
-- [ ] **CLOB-05**: A CLOB order settles only if it carries a valid trading-key authorization
+- [x] **CLOB-04**: Each CLOB order's `feeRateBps` is validated against the configured fee cap before it can settle
+- [x] **CLOB-05**: A CLOB order settles only if it carries a valid trading-key authorization
 - [ ] **CLOB-06**: The vault can cancel its open orders and increment its Exchange nonce (bulk-cancel)
 
 ### On-Chain CTF Actions
@@ -117,10 +117,10 @@ Which phases cover which requirements. Populated during roadmap creation.
 | CTFA-01 | Phase 3 | Complete |
 | CTFA-02 | Phase 3 | Complete |
 | CTFA-03 | Phase 3 | Complete |
-| CLOB-01 | Phase 4 | Pending |
-| CLOB-02 | Phase 4 | Pending |
-| CLOB-04 | Phase 4 | Pending |
-| CLOB-05 | Phase 4 | Pending |
+| CLOB-01 | Phase 4 | Complete |
+| CLOB-02 | Phase 4 | Complete |
+| CLOB-04 | Phase 4 | Complete |
+| CLOB-05 | Phase 4 | Complete |
 | CLOB-06 | Phase 4 | Pending |
 | CLOB-03 | Phase 5 | Pending |
 | GRD-01 | Phase 5 | Pending |
