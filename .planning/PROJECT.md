@@ -31,10 +31,10 @@ guarantee — not a policy, not a trusted off-chain component.
 - [ ] Vault custodies USDC and Polymarket outcome tokens (ERC-1155 CTF positions) on Polygon
 - [ ] Only the withdrawal key (owner) can transfer assets out of the vault
 - [ ] Trading key can place Polymarket CLOB orders via the `POLY_1271` signature path
-- [ ] CLOB orders are constrained on-chain to owner-whitelisted markets, a price band, and a fee cap
+- [ ] CLOB orders are constrained on-chain to owner-whitelisted markets and a price band (fee cap removed in V2 retrofit — V2 Orders have no `feeRateBps` field; fee defense shifted to off-chain monitoring per Phase 4 V2 delta §9.4)
 - [ ] Trading key can perform on-chain CTF actions (split / merge / redeem) — value-preserving, funds stay in vault
 - [ ] Owner explicitly whitelists each tradeable market (conditionId / token pair)
-- [ ] On-chain economic-loss guardrails: per-epoch net-USDC-deployed cap + realized-loss circuit breaker with auto-pause
+- [ ] On-chain economic-loss guardrails: per-epoch net-PMCT-deployed cap + realized-loss circuit breaker with auto-pause
 - [ ] Owner can rotate/revoke the trading key and emergency-pause all trading instantly
 - [ ] A factory deploys one isolated vault per owner
 - [ ] Comprehensive automated test suite and security-review preparation
@@ -70,7 +70,7 @@ it is both `maker` and `signer` on every order. At settlement the Exchange calls
 
 **The EIP-1271 limitation and the fix.** `isValidSignature` receives only a
 32-byte order hash, not the order contents. The vault therefore validates the
-*full* order — market in whitelist, price in band, fee capped — live, with the
+*full* order — market in whitelist, price in band — live, with the
 order contents carried inside the order's `signature` field and decoded during
 validation. This is fully on-chain and trustless. Pre-registration of validated
 order hashes was considered as a fallback but ruled out: per-order on-chain
@@ -88,8 +88,8 @@ outcome tokens inside the vault — and nothing else.
 **The shady-market / value-leak threat.** The owner's market whitelist blocks
 attacker-created markets. Within whitelisted markets, a malicious trading key
 colluding with a CLOB counterparty can still leak *bounded* value via bad-priced
-trades (the CLOB picks the counterparty, not the trader). Price band + fee cap +
-per-epoch net-USDC cap + a realized-loss circuit breaker bound this loss. On-chain
+trades (the CLOB picks the counterparty, not the trader). Price band +
+per-epoch net-PMCT cap + a realized-loss circuit breaker bound this loss. On-chain
 the vault cannot know the fair price of an unresolved market, so this economic
 loss is bounded, not eliminated — a documented residual risk. The "trader can
 never withdraw" guarantee holds unconditionally regardless.
@@ -114,7 +114,7 @@ full power including withdrawal — so this vault is genuinely new.
 | Custom, immutable purpose-built Solidity vault | POLY_1271 + EIP-712 order-hash + market/price validation logic is too specific for Safe/Zodiac or ERC-4337 to host cleanly | — Decided: immutable, parametrized via owner setters only, never upgradable |
 | Owner explicitly whitelists each market (conditionId) | Strongest defense against attacker-created "shady" markets | — Pending |
 | v1 scope = binary CLOB + CTF redeem/split/merge | Covers the core use case; multi-outcome (NegRisk) deferred | — Pending |
-| Loss guardrails = whitelist + price band + fee cap + per-epoch net-USDC cap + realized-loss circuit breaker | Oracle-free, low-maintenance bound on collusion loss | — Pending |
+| Loss guardrails = whitelist + price band + per-epoch net-PMCT cap + realized-loss circuit breaker | Oracle-free, low-maintenance bound on collusion loss (fee cap removed in V2 retrofit — V2 Orders have no `feeRateBps`; fee defense moved to off-chain monitoring) | — Pending (Phase 5.1) |
 | Immutable logic; integration addresses owner-configurable | Smallest attack surface; owner can exit/migrate if a bug is found; Polymarket may redeploy Exchanges | — Decided 2026-05-23: confirmed; bug → drain + redeploy + re-onboard; no UUPS |
 | No on-chain trader payout, ever | Keeps the "trader can't withdraw" guarantee absolute | — Pending |
 | One vault per owner, deployed via a minimal factory | Isolation — one bug cannot drain multiple owners | — Pending |

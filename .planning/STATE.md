@@ -4,7 +4,7 @@ milestone: v1.0
 milestone_name: milestone
 status: executing
 last_updated: "2026-05-23T08:22:28.819Z"
-last_activity: 2026-05-23 -- Completed quick task 260523-qmw -- lock latency + immutability stance, kill REGR-01, document trader-side scope boundary
+last_activity: 2026-05-23 -- Completed quick task 260523-r29 -- V2-retrofit doc-drift cleanup (fee cap removal, USDC->PMCT, REGR-01 retirement)
 progress:
   total_phases: 7
   completed_phases: 5
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 Phase: 05 (settlement-mechanics-spike) — EXECUTING
 Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-05-23 -- Completed quick task 260523-qmw: lock latency + immutability stance, kill REGR-01, document trader-side scope boundary
+Last activity: 2026-05-23 -- Completed quick task 260523-r29: V2-retrofit doc-drift cleanup (fee cap removal, USDC->PMCT, REGR-01 retirement)
 
 Progress: [██████████] 100%
 
@@ -105,7 +105,7 @@ None yet.
 
 [Issues that affect future work]
 
-- [Phase 4]: V2 CLOB API non-standard signature blob tolerance is undocumented (MEDIUM confidence). The probe gates whether live validation or the pre-registration fallback (REGR-01) is the primary path — must be resolved before Phase 5.
+- [Phase 4 — resolved 2026-05-23]: V2 CLOB API maker-filter acceptance is undocumented, but the project pivoted: REGR-01 fallback is killed (cannot fit <200ms latency budget), live validation is the sole path, and the probe itself is now a trader-side prerequisite documented in PROJECT.md "Open Risks" — no longer a project blocker.
 - [Phase 4]: USDC native vs. bridged (USDC.e) address on Polygon must be verified at deploy time; DEPL-02 owner-configurable addresses accommodate either.
 - [Phase 5]: Guardrail counter atomicity in batch `matchOrders` settlements must be fork-tested before the circuit breaker is relied upon.
 
@@ -114,6 +114,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260523-qmw | Lock latency + immutability stance, kill REGR-01, document trader-side scope boundary in PROJECT.md | 2026-05-23 | 6059f1c | [260523-qmw-lock-latency-immutability-stance-kill-re](./quick/260523-qmw-lock-latency-immutability-stance-kill-re/) |
+| 260523-r29 | Clean V2-retrofit doc drift — remove stale fee cap + USDC->PMCT in PROJECT.md + retire REGR-01 references in STATE.md | 2026-05-23 | (pending) | [260523-r29-clean-v2-retrofit-doc-drift-remove-stale](./quick/260523-r29-clean-v2-retrofit-doc-drift-remove-stale/) |
 
 ## Deferred Items
 
@@ -122,7 +123,7 @@ Items acknowledged and carried forward from previous milestone close:
 | Category | Item | Status | Deferred At |
 |----------|------|--------|-------------|
 | v2 | NEGR-01/02 — NegRisk multi-outcome markets | Deferred | v1 scoping |
-| v1.x | REGR-01 — on-chain order pre-registration fallback | Conditional on Phase 4 probe | v1 scoping |
+| killed | REGR-01 — on-chain order pre-registration fallback | Killed 2026-05-23 (incompatible with <200ms latency budget; live validation is sole path) | v1 scoping |
 
 ## Session Continuity
 
