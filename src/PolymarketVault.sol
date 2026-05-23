@@ -12,6 +12,8 @@ import { IConditionalTokens } from "./interfaces/IConditionalTokens.sol";
 import { Order, SignatureType } from "./libraries/OrderStructs.sol";
 import { OrderHashLib } from "./libraries/OrderHashLib.sol";
 import { IExchange } from "./interfaces/IExchange.sol";
+import { ICollateralOnramp } from "./interfaces/ICollateralOnramp.sol";
+import { ICollateralOfframp } from "./interfaces/ICollateralOfframp.sol";
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 /// @title PolymarketVault
@@ -48,12 +50,53 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         the owner sets it.
     IConditionalTokens public conditionalTokens;
 
-    /// @notice The USDC collateral token the CTF splits into / merges from.
-    ///         Owner-settable only — the trading key can NEVER change it. The
-    ///         vault grants this token a max allowance scoped to exactly the
-    ///         configured CTF (and to no other address) so `splitPosition` can
-    ///         pull collateral; the trading key has no allowance-granting path.
+    /// @notice The underlying collateral asset (USDC / USDC.e on Polygon under
+    ///         V2) the vault splits into outcome tokens via the CTF and
+    ///         wraps into PMCT via the V2 `CollateralOnramp`. Owner-settable
+    ///         only — the trading key can NEVER change it. The vault grants
+    ///         this token a max allowance scoped to exactly the configured
+    ///         CTF (and to no other address) so `splitPosition` can pull
+    ///         collateral; the trading key has no allowance-granting path.
+    /// @dev    UNDER V2: the meaning of this slot was sharpened — it is the
+    ///         underlying USDC variant (USDC.e canonical for Polymarket binary
+    ///         markets), NOT the trading collateral. The trading collateral
+    ///         is PMCT (`pmct` below). Owner deposits of either USDC or USDC.e
+    ///         still go through `withdrawERC20` symmetrically (token-agnostic
+    ///         recovery path). The storage slot is preserved for
+    ///         backward-compatibility with Phase 1 / Phase 3 tests that
+    ///         pre-date the V2 retrofit.
     IERC20 public collateral;
+
+    /// @notice The V2 Polymarket trading collateral token (PMCT — the
+    ///         `CollateralToken` proxy at `0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB`
+    ///         on Polygon mainnet). Owner-settable only — the trading key can
+    ///         NEVER change it. The vault grants this token a max allowance to
+    ///         exactly the configured Exchange (set by `setExchange`) so V2
+    ///         settlement can pull PMCT on BUY fills the vault makes.
+    /// @dev    UNDER V2 the Exchange settles in PMCT, not in raw USDC. The
+    ///         vault must hold PMCT (acquired via `wrapCollateral`) for any
+    ///         BUY order it places to settle. `address(0)` means PMCT is not
+    ///         yet configured — in that state `setExchange` reverts
+    ///         `PmctNotSet` because granting a max allowance against a zero
+    ///         spender or a zero token would be a useless / reverting
+    ///         operation. See §6 of `04-V2-DELTA.md`.
+    address public pmct;
+
+    /// @notice The V2 `CollateralOnramp` address — the contract the vault
+    ///         calls (`wrapCollateral`) to convert USDC.e into PMCT. Owner-
+    ///         settable only. `address(0)` means the wrap path is not yet
+    ///         configured; `wrapCollateral` reverts in that state.
+    /// @dev    On Polygon mainnet: `0x93070a847efEf7F70739046A929D47a521F5B8ee`.
+    ///         Permissionless `wrap(asset, to, amount)` per V2 source.
+    address public collateralOnramp;
+
+    /// @notice The V2 `CollateralOfframp` address — the contract the vault
+    ///         calls (`unwrapCollateral`) to convert PMCT back into USDC.e.
+    ///         Owner-settable only. `address(0)` means the unwrap path is not
+    ///         yet configured; `unwrapCollateral` reverts in that state.
+    /// @dev    On Polygon mainnet: `0x2957922Eb93258b93368531d39fAcCA3B4dC5854`.
+    ///         Permissionless `unwrap(asset, to, amount)` per V2 source.
+    address public collateralOfframp;
 
     /// @notice The Polymarket CTF Exchange the vault routes CLOB orders
     ///         through. Owner-settable only — the trading key can NEVER change
@@ -143,6 +186,24 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         vault-side error so callers can distinguish "vault not wired"
     ///         from an opaque inner Exchange failure.
     error ExchangeNotSet();
+    /// @notice Thrown when `setExchange` is called before the owner has
+    ///         configured PMCT (the V2 trading collateral). Granting an
+    ///         Exchange allowance over `address(0)` would revert in
+    ///         `forceApprove`; failing fast with a typed error makes the
+    ///         missing-config root cause explicit.
+    error PmctNotSet();
+    /// @notice Thrown when `wrapCollateral` / `setCollateralOnramp` is called
+    ///         before the owner has configured the V2 `CollateralOnramp`
+    ///         address. Typed error so the missing-wiring failure mode is
+    ///         distinguishable from an opaque inner-onramp revert.
+    error CollateralOnrampNotSet();
+    /// @notice Thrown when `unwrapCollateral` / `setCollateralOfframp` is
+    ///         called before the owner has configured the V2 `CollateralOfframp`
+    ///         address. Symmetric counterpart to `CollateralOnrampNotSet`.
+    error CollateralOfframpNotSet();
+    /// @notice Thrown when `wrapCollateral` is called while the underlying
+    ///         (`collateral`) is unset — there is no asset to wrap.
+    error CollateralNotSet();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -169,6 +230,24 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     event ExchangeSet(address indexed previous, address indexed current);
     /// @notice Emitted when the owner changes `maxFeeRateBps`.
     event MaxFeeRateBpsSet(uint256 previous, uint256 current);
+    /// @notice Emitted when the owner sets or changes the V2 trading-collateral
+    ///         (PMCT) address. Allowance reconfiguration on the Exchange side
+    ///         lives in `setExchange` — this setter only updates storage.
+    event PmctSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner sets or changes the V2
+    ///         `CollateralOnramp` address. Allowance reconfiguration is
+    ///         performed in the setter (revoke-then-grant on the underlying);
+    ///         the event records only the storage transition.
+    event CollateralOnrampSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner sets or changes the V2
+    ///         `CollateralOfframp` address. Symmetric to `CollateralOnrampSet`.
+    event CollateralOfframpSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner wraps `amount` of the underlying
+    ///         (`collateral`) into PMCT via the configured `CollateralOnramp`.
+    event CollateralWrapped(uint256 amount);
+    /// @notice Emitted when the owner unwraps `amount` of PMCT into the
+    ///         underlying (`collateral`) via the configured `CollateralOfframp`.
+    event CollateralUnwrapped(uint256 amount);
     /// @notice Emitted when the trading key splits collateral into a complete
     ///         binary outcome-token set.
     event PositionsSplit(bytes32 indexed conditionId, uint256 amount);
@@ -422,6 +501,119 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
             }
         }
         emit ExchangeSet(oldExchange, newExchange);
+    }
+
+    /// @notice Sets or changes the V2 trading-collateral (PMCT) address
+    ///         (owner only).
+    /// @dev    Owner-only configuration — mirrors the `setCollateral` /
+    ///         `setConditionalTokens` precedent: NOT `paused`-gated, NO
+    ///         `nonReentrant`. The trading key has no callable path here.
+    ///
+    ///         This setter only updates storage. The Exchange-side allowance
+    ///         on PMCT is granted by `setExchange`, which reverts
+    ///         `PmctNotSet` if this address is still zero — so the canonical
+    ///         deployment order is: `setPmct` first, then `setExchange`. The
+    ///         offramp-side allowance on PMCT is granted by
+    ///         `setCollateralOfframp`.
+    /// @param  newPmct The new PMCT address. May be `address(0)`, which clears
+    ///                  the integration (and any future `setExchange` reverts
+    ///                  `PmctNotSet` until PMCT is re-configured).
+    function setPmct(address newPmct) external onlyOwner {
+        address oldPmct = pmct;
+        pmct = newPmct;
+        emit PmctSet(oldPmct, newPmct);
+    }
+
+    /// @notice Sets or changes the V2 `CollateralOnramp` address the vault
+    ///         calls to wrap the underlying into PMCT (owner only).
+    /// @dev    Owner-only configuration — NOT `paused`-gated, NO
+    ///         `nonReentrant`. Mirrors `setExchange`'s allowance-reconfig
+    ///         pattern: the OLD onramp's allowance on the underlying is
+    ///         zeroed FIRST so no stale max allowance is left to a
+    ///         decommissioned onramp, THEN the new onramp is max-approved.
+    ///         Both `forceApprove` calls are guarded on `collateral` being
+    ///         set — a `forceApprove` against `address(0)` underlying would
+    ///         revert, so the grant is deferred until the underlying is
+    ///         configured.
+    /// @param  newOnramp The new onramp address. May be `address(0)`, which
+    ///                    clears the integration (and zeroes the old onramp's
+    ///                    underlying allowance).
+    function setCollateralOnramp(address newOnramp) external onlyOwner {
+        address oldOnramp = collateralOnramp;
+        // Revoke OLD allowance FIRST — same revoke-then-grant precedent as
+        // `setExchange`. Guarded on collateral being set: a forceApprove
+        // against `address(0)` underlying would revert.
+        if (oldOnramp != address(0) && address(collateral) != address(0)) {
+            collateral.forceApprove(oldOnramp, 0);
+        }
+        collateralOnramp = newOnramp;
+        if (newOnramp != address(0) && address(collateral) != address(0)) {
+            collateral.forceApprove(newOnramp, type(uint256).max);
+        }
+        emit CollateralOnrampSet(oldOnramp, newOnramp);
+    }
+
+    /// @notice Sets or changes the V2 `CollateralOfframp` address the vault
+    ///         calls to unwrap PMCT into the underlying (owner only).
+    /// @dev    Owner-only configuration — symmetric to `setCollateralOnramp`,
+    ///         but the allowance lives on PMCT (not the underlying). Both
+    ///         `forceApprove` calls are guarded on `pmct` being set — a
+    ///         `forceApprove` against `address(0)` PMCT would revert, so the
+    ///         grant is deferred until PMCT is configured.
+    /// @param  newOfframp The new offramp address. May be `address(0)`, which
+    ///                     clears the integration (and zeroes the old offramp's
+    ///                     PMCT allowance).
+    function setCollateralOfframp(address newOfframp) external onlyOwner {
+        address oldOfframp = collateralOfframp;
+        if (oldOfframp != address(0) && pmct != address(0)) {
+            IERC20(pmct).forceApprove(oldOfframp, 0);
+        }
+        collateralOfframp = newOfframp;
+        if (newOfframp != address(0) && pmct != address(0)) {
+            IERC20(pmct).forceApprove(newOfframp, type(uint256).max);
+        }
+        emit CollateralOfframpSet(oldOfframp, newOfframp);
+    }
+
+    /// @notice Wraps `amount` of the configured underlying (`collateral`)
+    ///         into PMCT, depositing the PMCT back into the vault (owner only).
+    /// @dev    Owner-only — wrapping decides how much of the vault's liquidity
+    ///         is in trading form vs underlying form. This is a CUSTODY
+    ///         decision, not a trading decision; the trading key has NO
+    ///         callable path here. The structural withdrawal-key-only guarantee
+    ///         is preserved: a successful `wrap` shifts the asset's form
+    ///         (USDC.e -> PMCT) but the receiver is `address(this)`, so the
+    ///         vault's economic value is unchanged and no value leaves.
+    ///
+    ///         `nonReentrant` is defence-in-depth — the V2 onramp's `wrap`
+    ///         pulls `_amount` of `collateral` via `safeTransferFrom` and
+    ///         then mints PMCT into the vault. A malicious onramp could
+    ///         attempt a reentrant call back into the vault during the
+    ///         transfer; the guard makes this structurally impossible.
+    /// @param  amount The amount of underlying to wrap into PMCT. Reverts
+    ///                `CollateralOnrampNotSet` / `CollateralNotSet` if the
+    ///                respective integration address is zero.
+    function wrapCollateral(uint256 amount) external onlyOwner nonReentrant {
+        if (collateralOnramp == address(0)) revert CollateralOnrampNotSet();
+        if (address(collateral) == address(0)) revert CollateralNotSet();
+        ICollateralOnramp(collateralOnramp).wrap(address(collateral), address(this), amount);
+        emit CollateralWrapped(amount);
+    }
+
+    /// @notice Unwraps `amount` of PMCT back into the configured underlying
+    ///         (`collateral`), depositing the underlying back into the vault
+    ///         (owner only).
+    /// @dev    Symmetric to `wrapCollateral` — same owner-only custody-
+    ///         decision rationale, same `nonReentrant` defence-in-depth. The
+    ///         receiver is `address(this)`; no value leaves the vault.
+    /// @param  amount The amount of PMCT to unwrap into the underlying.
+    ///                Reverts `CollateralOfframpNotSet` / `CollateralNotSet` if
+    ///                the respective integration address is zero.
+    function unwrapCollateral(uint256 amount) external onlyOwner nonReentrant {
+        if (collateralOfframp == address(0)) revert CollateralOfframpNotSet();
+        if (address(collateral) == address(0)) revert CollateralNotSet();
+        ICollateralOfframp(collateralOfframp).unwrap(address(collateral), address(this), amount);
+        emit CollateralUnwrapped(amount);
     }
 
     /// @notice Sets the maximum `feeRateBps` the vault accepts on any order
