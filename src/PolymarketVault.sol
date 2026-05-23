@@ -138,6 +138,11 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         vault's owner-set fee ceiling can never exceed the ceiling the
     ///         Exchange itself enforces.
     error FeeCapExceedsExchangeMax(uint256 cap);
+    /// @notice Thrown when `cancelOrders` / `incrementNonce` is called before
+    ///         the owner has configured the Exchange address. Surfaces a typed
+    ///         vault-side error so callers can distinguish "vault not wired"
+    ///         from an opaque inner Exchange failure.
+    error ExchangeNotSet();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -517,6 +522,67 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
         }
         conditionalTokens.redeemPositions(collateral, bytes32(0), conditionId, _binaryPartition());
         emit PositionsRedeemed(conditionId);
+    }
+
+    /// @notice Cancels a batch of the vault's open Polymarket CLOB orders by
+    ///         routing them to the configured Exchange. Callable by the
+    ///         OWNER or the TRADING KEY (CLOB-06).
+    /// @dev    NOT `paused`-gated — cancellation is the load-bearing defensive
+    ///         primitive: the owner needs it for incident response (e.g.
+    ///         cancel open orders on a market that was just de-whitelisted)
+    ///         and the trading key needs it for normal book management.
+    ///         Leaving it open while paused is safe because cancellation
+    ///         invalidates only the vault's own orders and has no
+    ///         asset-movement path; the `Order` struct has no recipient
+    ///         field and the Exchange's `_cancelOrder` (verified
+    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Trading.sol
+    ///         line 55) is metadata-only with no token transfers.
+    ///
+    ///         The Exchange enforces `msg.sender == order.maker` per
+    ///         cancelled order; the vault IS the maker on every order it
+    ///         produces, so the vault MUST be the caller. This is the
+    ///         Pitfall 8 / T-04-16 guard: routing through this function
+    ///         (not the trading-key EOA calling the Exchange directly)
+    ///         makes the vault the caller.
+    ///
+    ///         `nonReentrant` is defence-in-depth: cancellation is
+    ///         metadata-only on the Exchange side, so the reentrancy surface
+    ///         is theoretical — the guard mirrors the Phase 3 precedent on
+    ///         `redeemPositions` for consistency.
+    ///
+    ///         The dual-caller gate inlines the same pattern as
+    ///         `redeemPositions` and reuses the existing
+    ///         `NotTradingKeyOrOwner` error. The trading key has the same
+    ///         call surface as the owner here (per 04-CONTEXT.md decision —
+    ///         cancellation can only invalidate the vault's own orders, so
+    ///         there is no exfiltration vector to gate against).
+    /// @param  orders The batch of orders to cancel. Reverts `ExchangeNotSet`
+    ///                when the Exchange address has not been configured.
+    function cancelOrders(Order[] calldata orders) external nonReentrant {
+        if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
+        if (exchange == address(0)) revert ExchangeNotSet();
+        IExchange(exchange).cancelOrders(orders);
+    }
+
+    /// @notice Bulk-invalidates every open Polymarket CLOB order owned by
+    ///         the vault by incrementing the Exchange's per-maker nonce
+    ///         (CLOB-06). Callable by the OWNER or the TRADING KEY.
+    /// @dev    Same dual-caller gate, same `ExchangeNotSet` guard, same
+    ///         NOT-pause-gated rationale as `cancelOrders`. The Exchange's
+    ///         `incrementNonce` operates on `nonces[msg.sender]` (verified
+    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/NonceManager.sol
+    ///         line 9-11), so the vault MUST be the caller for the bulk
+    ///         invalidation to apply to the vault's own open orders — that
+    ///         invariant is satisfied because this function calls the
+    ///         Exchange directly with the vault as `msg.sender`.
+    ///
+    ///         `nonReentrant` is defence-in-depth: the Exchange's
+    ///         `incrementNonce` is a pure storage write with no callback
+    ///         surface, but the guard mirrors the precedent for consistency.
+    function incrementNonce() external nonReentrant {
+        if (msg.sender != tradingKey && msg.sender != owner()) revert NotTradingKeyOrOwner();
+        if (exchange == address(0)) revert ExchangeNotSet();
+        IExchange(exchange).incrementNonce();
     }
 
     /// @notice Builds the binary partition / index-set array `[1, 2]`.
