@@ -26,7 +26,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Vault Skeleton — Custody, Withdrawal, Access Control** - Immutable vault custodies USDC + ERC-1155, owner-only withdrawal, trading-key role with rotation/revoke/pause (completed 2026-05-22)
 - [x] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets (completed 2026-05-22)
 - [x] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault (completed 2026-05-22)
-- [ ] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker; orders validated live against whitelist and fee cap at settlement
+- [x] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker; orders validated live against whitelist and fee cap at settlement (completed 2026-05-23)
 - [ ] **Phase 5: Loss Guardrails** - Price band, per-epoch net-USDC cap, and realized-loss circuit breaker bound economic loss with auto-pause
 - [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
 - [ ] **Phase 7: Security-Review Preparation** - Invariant tests, fork integration coverage, NatSpec, and threat-model documentation ready for external audit
@@ -93,7 +93,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Plans**: 3 plans
 - [x] 04-01-PLAN.md — Wave 1 scaffolding: OrderStructs (verbatim), OrderHashLib (pure library), IExchange (narrow interface) + OrderHashLib offline parity unit tests
 - [x] 04-02-PLAN.md — Vault EIP-1271: isValidSignature (9-step view) + setExchange (scoped-allowance) + setMaxFeeRateBps + MockExchange + VaultEip1271/VaultExchangeConfig unit suites
-- [ ] 04-03-PLAN.md — cancelOrders/incrementNonce passthrough + Polygon-fork OrderHashParity test + WTHD-03 enumeration extension (4 new mutators)
+- [x] 04-03-PLAN.md — cancelOrders/incrementNonce passthrough + Polygon-fork OrderHashParity test + WTHD-03 enumeration extension (4 new mutators)
 
 ### Phase 5: Loss Guardrails
 **Goal**: Economic loss from in-whitelist collusion is bounded — every CLOB order is checked against a price band, a per-epoch net-USDC-deployed cap, and a realized-loss circuit breaker that auto-pauses trading.
@@ -140,7 +140,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 1. Vault Skeleton — Custody, Withdrawal, Access Control | 3/3 | Complete    | 2026-05-22 |
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
-| 4. EIP-1271 CLOB Order Validation | 2/3 | In Progress|  |
+| 4. EIP-1271 CLOB Order Validation | 3/3 | Complete   | 2026-05-23 |
 | 5. Loss Guardrails | 0/TBD | Not started | - |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
