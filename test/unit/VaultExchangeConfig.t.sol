@@ -11,8 +11,12 @@ import { MockERC20 } from "./mocks/MockERC20.sol";
 import { MockExchange } from "./mocks/MockExchange.sol";
 
 /// @title VaultExchangeConfigTest
-/// @notice Unit tests for the owner-only Exchange integration setters added in
-///         Phase 4 Plan 02 — `setExchange` and `setMaxFeeRateBps`.
+/// @notice Unit tests for the owner-only Exchange integration setter
+///         `setExchange`. V2 retarget: `setMaxFeeRateBps` was DELETED in
+///         the V2 retrofit (V2 Order struct has no `feeRateBps` field, so
+///         the on-order fee-cap check is gone with it — see
+///         `.planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md`
+///         §12.4 Region C).
 /// @dev    Mirrors `VaultCtfActions.t.sol`'s style — `is Test`, `makeAddr`
 ///         helpers, `MockERC20`, `MockConditionalTokens`. Two `MockExchange`
 ///         instances let the "reconfig revokes old, grants new" assertion be
@@ -35,10 +39,9 @@ contract VaultExchangeConfigTest is Test {
     address internal tradingKey = makeAddr("tradingKey");
     address internal attacker = makeAddr("attacker");
 
-    /// @notice Event signatures the tests assert against — copied verbatim
+    /// @notice Event signature the tests assert against — copied verbatim
     ///         from `PolymarketVault` so a renamed signature trips the test.
     event ExchangeSet(address indexed previous, address indexed current);
-    event MaxFeeRateBpsSet(uint256 previous, uint256 current);
 
     function setUp() public {
         usdc = new MockERC20();
@@ -201,45 +204,11 @@ contract VaultExchangeConfigTest is Test {
         );
     }
 
-    // ---------- setMaxFeeRateBps ----------
-
-    /// @notice setMaxFeeRateBps — owner can set; non-owner is rejected with
-    ///         `OwnableUnauthorizedAccount`.
-    function test_SetMaxFeeRateBps_AccessControl() public {
-        vm.prank(owner);
-        vault.setMaxFeeRateBps(50);
-        assertEq(vault.maxFeeRateBps(), 50, "owner setMaxFeeRateBps did not stick");
-
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, attacker));
-        vm.prank(attacker);
-        vault.setMaxFeeRateBps(100);
-
-        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, tradingKey));
-        vm.prank(tradingKey);
-        vault.setMaxFeeRateBps(100);
-    }
-
-    /// @notice setMaxFeeRateBps — any value above the Exchange's
-    ///         MAX_FEE_RATE_BIPS (1000) reverts; 1000 is the inclusive
-    ///         boundary.
-    function test_SetMaxFeeRateBps_RejectAboveExchangeMax() public {
-        vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(PolymarketVault.FeeCapExceedsExchangeMax.selector, uint256(1001)));
-        vault.setMaxFeeRateBps(1001);
-
-        // 1000 succeeds — inclusive boundary
-        vm.prank(owner);
-        vault.setMaxFeeRateBps(1000);
-        assertEq(vault.maxFeeRateBps(), 1000, "boundary value 1000 rejected");
-    }
-
-    /// @notice setMaxFeeRateBps — emits `MaxFeeRateBpsSet(prev, new)` and
-    ///         stores the new value.
-    function test_SetMaxFeeRateBps_EmitsEventAndStores() public {
-        vm.expectEmit(false, false, false, true, address(vault));
-        emit MaxFeeRateBpsSet(0, 50);
-        vm.prank(owner);
-        vault.setMaxFeeRateBps(50);
-        assertEq(vault.maxFeeRateBps(), 50, "maxFeeRateBps storage not updated");
-    }
+    // ---------- setMaxFeeRateBps tests DELETED in V2 retarget ----------
+    //
+    // V1 had `setMaxFeeRateBps` + `maxFeeRateBps` storage gating the
+    // step-7 fee-cap check in `isValidSignature`. V2's Order struct has
+    // no `feeRateBps` field so the storage / setter / event / error are
+    // all gone. The fee-cap defence shifts to off-chain monitoring of
+    // OrderFilled events (see 04-V2-DELTA.md §9.4).
 }
