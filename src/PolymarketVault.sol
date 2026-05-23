@@ -9,6 +9,10 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IConditionalTokens } from "./interfaces/IConditionalTokens.sol";
+import { Order, SignatureType } from "./libraries/OrderStructs.sol";
+import { OrderHashLib } from "./libraries/OrderHashLib.sol";
+import { IExchange } from "./interfaces/IExchange.sol";
+import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 /// @title PolymarketVault
 /// @notice Immutable custody vault that holds USDC (ERC-20) and Polymarket
@@ -50,6 +54,26 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         configured CTF (and to no other address) so `splitPosition` can
     ///         pull collateral; the trading key has no allowance-granting path.
     IERC20 public collateral;
+
+    /// @notice The Polymarket CTF Exchange the vault routes CLOB orders
+    ///         through. Owner-settable only — the trading key can NEVER change
+    ///         it. `address(0)` means the integration is not yet configured;
+    ///         in that state the EIP-1271 `isValidSignature` path returns
+    ///         non-magic for every order because hash recomputation against
+    ///         `exchange = address(0)` cannot match the live Exchange's hash.
+    address public exchange;
+
+    /// @notice Owner-set cap on `order.feeRateBps`. MUST be `<= 1000` (the
+    ///         Exchange's own `MAX_FEE_RATE_BIPS` — verified at
+    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Fees.sol
+    ///         line 7). The trading key has NO callable path to lift this
+    ///         cap; only the owner can change it.
+    uint256 public maxFeeRateBps;
+
+    /// @notice EIP-1271 magic value (`bytes4(keccak256("isValidSignature(bytes32,bytes)"))`).
+    ///         Returned by `isValidSignature` when every validation step
+    ///         passes; every rejection path returns `bytes4(0)`.
+    bytes4 internal constant EIP1271_MAGIC_VALUE = 0x1626ba7e;
 
     /// @notice A whitelisted Polymarket binary market: a CTF `conditionId`
     ///         (the mapping key) paired with its two complementary ERC-1155
@@ -109,6 +133,11 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         trading key and off-chain tooling can distinguish "insufficient
     ///         vault balance" from an opaque inner CTF/allowance revert.
     error InsufficientCollateral();
+    /// @notice Thrown when `setMaxFeeRateBps` is called with a cap above the
+    ///         Exchange's own `MAX_FEE_RATE_BIPS = 1000`. Caps the cap: the
+    ///         vault's owner-set fee ceiling can never exceed the ceiling the
+    ///         Exchange itself enforces.
+    error FeeCapExceedsExchangeMax(uint256 cap);
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -128,6 +157,13 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     event ConditionalTokensSet(address indexed previous, address indexed current);
     /// @notice Emitted when the owner sets or changes the USDC collateral address.
     event CollateralSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner sets or changes the Polymarket CTF
+    ///         Exchange address. Allowance reconfiguration is performed in
+    ///         the setter (revoke-then-grant); the event records only the
+    ///         storage transition.
+    event ExchangeSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner changes `maxFeeRateBps`.
+    event MaxFeeRateBpsSet(uint256 previous, uint256 current);
     /// @notice Emitted when the trading key splits collateral into a complete
     ///         binary outcome-token set.
     event PositionsSplit(bytes32 indexed conditionId, uint256 amount);
@@ -334,6 +370,71 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
             IERC20(newCollateral).forceApprove(address(conditionalTokens), type(uint256).max);
         }
         emit CollateralSet(oldCollateral, newCollateral);
+    }
+
+    /// @notice Sets or changes the Polymarket CTF Exchange address the vault
+    ///         routes CLOB orders through (owner only).
+    /// @dev    Owner-only configuration: NOT `paused`-gated and carries no
+    ///         `nonReentrant` — owner config is never pause-gated, and the
+    ///         only external calls are the trusted collateral / CTF
+    ///         `forceApprove` / `setApprovalForAll` calls. Mirrors the
+    ///         `setConditionalTokens` precedent byte-for-byte. The trading key
+    ///         has NO callable path here — the structural T-04-09 block.
+    ///
+    ///         Allowance management — revoke-then-grant (T-04-07 / Pitfall 6
+    ///         of 04-RESEARCH): on reconfiguration the OLD Exchange's
+    ///         allowances are zeroed FIRST so no stale max allowance is left
+    ///         to a decommissioned Exchange that could later drain the vault
+    ///         if compromised. Only then is the new Exchange granted. Both
+    ///         allowance calls are guarded on the corresponding integration
+    ///         (`collateral` / `conditionalTokens`) being set — calling
+    ///         `forceApprove` against an `address(0)` collateral or
+    ///         `setApprovalForAll` on an `address(0)` CTF would revert, so
+    ///         the grant is deferred until both integration addresses are
+    ///         configured.
+    /// @param  newExchange The new Exchange address. May be `address(0)`,
+    ///                     which clears the integration (and zeroes the old
+    ///                     Exchange's allowances).
+    function setExchange(address newExchange) external onlyOwner {
+        address oldExchange = exchange;
+        // Revoke OLD allowances FIRST — T-04-07 / Pitfall 6.
+        if (oldExchange != address(0)) {
+            if (address(collateral) != address(0)) {
+                collateral.forceApprove(oldExchange, 0);
+            }
+            if (address(conditionalTokens) != address(0)) {
+                IERC1155(address(conditionalTokens)).setApprovalForAll(oldExchange, false);
+            }
+        }
+        exchange = newExchange;
+        // Grant NEW allowances last — deferred when integrations are unset.
+        if (newExchange != address(0)) {
+            if (address(collateral) != address(0)) {
+                collateral.forceApprove(newExchange, type(uint256).max);
+            }
+            if (address(conditionalTokens) != address(0)) {
+                IERC1155(address(conditionalTokens)).setApprovalForAll(newExchange, true);
+            }
+        }
+        emit ExchangeSet(oldExchange, newExchange);
+    }
+
+    /// @notice Sets the maximum `feeRateBps` the vault accepts on any order
+    ///         (owner only).
+    /// @dev    `newCap` MUST be `<= 1000` (the Exchange's own
+    ///         `MAX_FEE_RATE_BIPS` — verified at
+    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Fees.sol
+    ///         line 7). Capping the cap blocks the owner from configuring a
+    ///         vault-side limit looser than the Exchange's structural ceiling
+    ///         — defence-in-depth against fee-rate drains (T-04-10). The
+    ///         trading key has NO callable path here.
+    /// @param  newCap The new ceiling, in basis points. Reverts
+    ///                `FeeCapExceedsExchangeMax(newCap)` when above 1000.
+    function setMaxFeeRateBps(uint256 newCap) external onlyOwner {
+        if (newCap > 1000) revert FeeCapExceedsExchangeMax(newCap);
+        uint256 previous = maxFeeRateBps;
+        maxFeeRateBps = newCap;
+        emit MaxFeeRateBpsSet(previous, newCap);
     }
 
     /// @notice Splits `amount` of collateral into a complete set of binary
