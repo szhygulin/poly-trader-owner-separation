@@ -9,7 +9,7 @@ import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.s
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC1155 } from "@openzeppelin/contracts/token/ERC1155/IERC1155.sol";
 import { IConditionalTokens } from "./interfaces/IConditionalTokens.sol";
-import { Order, SignatureType } from "./libraries/OrderStructs.sol";
+import { Order, SignatureType, Side } from "./libraries/OrderStructs.sol";
 import { OrderHashLib } from "./libraries/OrderHashLib.sol";
 import { IExchange } from "./interfaces/IExchange.sol";
 import { ICollateralOnramp } from "./interfaces/ICollateralOnramp.sol";
@@ -156,6 +156,98 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         it. A zero value means the `tokenId` is not whitelisted.
     mapping(uint256 => bytes32) public tokenToCondition;
 
+    // ============================================================
+    // Phase 5.1 — Loss-Guardrails (CLOB-03 / GRD-01..04)
+    // ============================================================
+    //
+    // New storage is APPENDED after the existing Phase 1-4 slots so the
+    // earlier layout is preserved byte-for-byte (CLAUDE.md "Surgical Changes"
+    // + Pitfall "Storage layout change in Phase 5.1 corrupts Phase 4 slot
+    // reads" from 05.1-RESEARCH §"Known Threat Patterns").
+
+    /// @notice Per-epoch state — packed into a single storage slot
+    ///         (64+64+128=256). Read ONCE per `isValidSignature` step 8d.
+    ///         `length == 0` disables the epoch-cap check entirely
+    ///         (the accumulator is treated as the lifetime accumulator
+    ///         and never rolls).
+    /// @dev    `startTime`   — Unix-seconds timestamp at which the current
+    ///                         epoch began. Reset by `setEpochLength` (D-03)
+    ///                         and by the lazy mutating rollover inside
+    ///                         `_applyFillSettlement` (D-07 companion).
+    ///         `length`      — Epoch length in seconds. Owner-configurable
+    ///                         via `setEpochLength`. Zero disables the gate.
+    ///         `netDeployed` — PMCT-denominated accumulator advanced by
+    ///                         `recordFillSettlement[s]` (off-chain monitor
+    ///                         is the owner-trusted data source — see D-01
+    ///                         and 05.1-RESEARCH §"Pattern 2").
+    struct EpochState {
+        uint64 startTime;
+        uint64 length;
+        uint128 netDeployed;
+    }
+
+    /// @notice Packed epoch state — single SLOAD inside `isValidSignature`
+    ///         step 8d. Internal because the struct mixes uint64/uint128
+    ///         fields; the external read surface is `epochState()`.
+    EpochState internal _epochState;
+
+    /// @notice Per-epoch PMCT deployment cap (PMCT base units).
+    ///         Owner-configurable via `setEpochCap`. Zero disables the
+    ///         cap check in step 8d (gate is opt-in).
+    uint128 public epochCap;
+
+    /// @notice Cumulative loss state — packed into a single storage slot
+    ///         (128+128=256). `threshold == 0` disables the auto-trip
+    ///         (the breaker can still be tripped explicitly via a future
+    ///         setter, but no `recordFillSettlement` will flip it).
+    /// @dev    `realizedLoss` — Cumulative PMCT loss accumulator advanced
+    ///                          by `recordFillSettlement[s]`. Monotonic
+    ///                          non-decreasing between `resetLossBreaker`
+    ///                          calls (D-04 / GRD-02).
+    ///         `threshold`    — Owner-configurable trip threshold.
+    struct LossState {
+        uint128 realizedLoss;
+        uint128 threshold;
+    }
+
+    /// @notice Packed loss state — single SLOAD inside the threshold-check
+    ///         branch of `_applyFillSettlement`. Internal; external read
+    ///         surface is `lossState()`.
+    LossState internal _lossState;
+
+    /// @notice Loss-breaker tripped flag. True iff a prior `_applyFillSettlement`
+    ///         observed `realizedLoss >= threshold` with `threshold != 0`.
+    ///         Reset only via `resetLossBreaker()` (owner-only). When true,
+    ///         `isValidSignature` step 8a returns `bytes4(0)` for every
+    ///         trading-key order. Does NOT gate owner withdrawal or
+    ///         redemption — preserves WTHD-01/02.
+    bool public lossBreakerTripped;
+
+    /// @notice Per-tokenId implied-price band in basis points (0..10000).
+    ///         Packed into a single mapping-value slot (64+64+8=136 bits,
+    ///         fits in one slot). `configured == false` means no band is
+    ///         set — step 8c treats unconfigured tokens as PASS-THROUGH
+    ///         (gate is opt-in per market, matching existing pause +
+    ///         whitelist defaults per D-02 specifics).
+    /// @dev    `lowerBp == upperBp` is permitted (locked-price band).
+    ///         `lowerBp == 0` is permitted (no floor). `upperBp` MUST
+    ///         be `<= 10000` (validated by `setPriceBand`).
+    struct PriceBand {
+        uint64 lowerBp;
+        uint64 upperBp;
+        bool configured;
+    }
+
+    /// @notice Per-tokenId price bands. Internal — external read surface
+    ///         is `priceBand(tokenId)`.
+    mapping(uint256 tokenId => PriceBand) internal _priceBands;
+
+    /// @notice Per-orderHash fill-replay protection. `recordFillSettlement`
+    ///         reverts `FillAlreadyRecorded(orderHash)` on a second call
+    ///         with the same hash (D-01). Public for off-chain monitor
+    ///         to verify replay state without RPC `eth_call` boilerplate.
+    mapping(bytes32 orderHash => bool) public recordedFills;
+
     /// @notice Thrown when a trading-key-gated call is made by a non-trading-key.
     error NotTradingKey();
     /// @notice Thrown when a trading-key-gated call is made while the role is revoked.
@@ -231,6 +323,42 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     ///         error so the missing-wiring failure mode is distinguishable
     ///         from an opaque inner adapter / CTF revert.
     error AdapterNotSet();
+    /// @notice Thrown only by Phase 5.1 explicit-revert paths (not by
+    ///         `isValidSignature`, which uses `bytes4(0)` rejections). Reserved
+    ///         so a future mutator that wants a typed revert (e.g., a setter
+    ///         that fails when the breaker is tripped) can use this canonical
+    ///         error rather than introducing a name overlap.
+    error LossBreakerActive();
+    /// @notice Reserved typed-revert counterpart to step 8b's `bytes4(0)`
+    ///         rejection. `isValidSignature` itself returns `bytes4(0)` per
+    ///         the EIP-1271 contract; this error is for any future mutator
+    ///         that wants to reject zero amounts with a typed revert.
+    error OrderAmountZero();
+    /// @notice Reserved typed-revert counterpart to step 8c's pass-through
+    ///         on `configured == false`. Step 8c does NOT revert on an
+    ///         unconfigured band (gate is opt-in per D-02), but mutators
+    ///         that want to require a band can use this typed error.
+    error PriceBandUnconfigured(uint256 tokenId);
+    /// @notice Reserved typed-revert counterpart to step 8c's `bytes4(0)`
+    ///         rejection on out-of-band orders.
+    error PriceOutOfBand(uint256 tokenId, uint256 impliedBp, uint64 lowerBp, uint64 upperBp);
+    /// @notice Reserved typed-revert counterpart to step 8d's `bytes4(0)`
+    ///         rejection on cap-exceeding orders.
+    error EpochCapExceeded(uint128 netDeployed, uint128 makerAmount, uint128 epochCap);
+    /// @notice Thrown by `recordFillSettlement[s]` when the supplied
+    ///         orderHash has already been recorded (per-orderHash
+    ///         dedupe, D-01). The batched variant deduplicates
+    ///         intra-batch via the same map — a batch that repeats an
+    ///         orderHash inside itself reverts on the second occurrence.
+    error FillAlreadyRecorded(bytes32 orderHash);
+    /// @notice Thrown by `setPriceBand` / `setMarketBand` when the
+    ///         submitted bounds violate the contract (`upperBp > 10000`
+    ///         or `lowerBp > upperBp`). `lowerBp == upperBp` is permitted
+    ///         (locked-price band).
+    error PriceBandInvalid(uint64 lowerBp, uint64 upperBp);
+    /// @notice Thrown by `recordFillSettlements` when the three input
+    ///         arrays do not all have the same length.
+    error ArrayLengthMismatch();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -288,6 +416,48 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @notice Emitted when the trading key or the owner redeems resolved
     ///         outcome-token positions for collateral.
     event PositionsRedeemed(bytes32 indexed conditionId);
+    /// @notice Emitted by `setEpochCap` on every transition. Records the
+    ///         prior and new caps for off-chain monitoring; zero on either
+    ///         side denotes "gate disabled".
+    event EpochCapSet(uint128 oldCap, uint128 newCap);
+    /// @notice Emitted by `setEpochLength` AND by the lazy mutating
+    ///         rollover inside `_applyFillSettlement`. Records the
+    ///         prior and new lengths plus the `block.timestamp` at which
+    ///         the epoch was reset (D-03 — config change = clean state).
+    ///         A `setEpochLength` emission has `oldLength` distinct from
+    ///         `newLength` in the common case; the lazy-rollover emission
+    ///         is intentionally NOT raised from here (the rollover only
+    ///         resets `startTime` and `netDeployed`, not `length`, and
+    ///         is observable via `FillSettlementRecorded.newEpochNetDeployed`
+    ///         alone — keeping `EpochReset` exclusive to owner-initiated
+    ///         resets simplifies the off-chain monitor's state machine).
+    event EpochReset(uint64 oldLength, uint64 newLength, uint64 timestamp);
+    /// @notice Emitted by `setLossThreshold`. Threshold change does NOT
+    ///         auto-clear an already-tripped breaker (D-04 / pause-precedent).
+    event LossThresholdSet(uint128 oldThreshold, uint128 newThreshold);
+    /// @notice Emitted by `setPriceBand` and (twice) by `setMarketBand`.
+    ///         `lowerBp == upperBp` is permitted (locked-price band).
+    event PriceBandSet(uint256 indexed tokenId, uint64 lowerBp, uint64 upperBp);
+    /// @notice Emitted by `_applyFillSettlement` on every recorded fill —
+    ///         single + batched variants both go through it. Includes the
+    ///         post-write accumulator values so off-chain monitors can
+    ///         reconcile without an extra RPC.
+    event FillSettlementRecorded(
+        bytes32 indexed orderHash,
+        uint256 pmctDeployedDelta,
+        uint256 realizedLossDelta,
+        uint128 newEpochNetDeployed,
+        uint128 newRealizedLoss
+    );
+    /// @notice Emitted exactly ONCE per trip cycle by `_applyFillSettlement`
+    ///         when `realizedLoss >= threshold` AND the breaker was previously
+    ///         false (`threshold != 0` is required — `threshold == 0` disables
+    ///         the auto-trip).
+    event LossBreakerTripped(uint128 realizedLoss, uint128 threshold);
+    /// @notice Emitted by `resetLossBreaker`. Records the `block.timestamp`
+    ///         and the cumulative realized loss observed BEFORE the reset
+    ///         (so the monitor can replay the trip-cycle ledger).
+    event LossBreakerReset(uint64 timestamp, uint128 realizedLossBefore);
 
     /// @notice Restricts a call to the active trading key while the vault is not paused.
     /// @dev    INTENTIONALLY UNUSED in Phase 1 — the gate is defined now so the
