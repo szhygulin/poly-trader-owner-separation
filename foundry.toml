@@ -27,9 +27,17 @@ depth = 64
 fail_on_revert = false
 
 # Integration profile — fork tests only.
+#
+# evm_version = "cancun" is REQUIRED here even though the default profile pins
+# "paris" — live Polygon contracts (CTF Exchange V2 at 0xE111…996B, compiled
+# with Solidity 0.8.30+) emit MCOPY (EIP-5656, Cancun). Forge's fork EVM honors
+# the configured evm_version; running Paris-mode against Cancun-era bytecode
+# trips `EvmError: NotActivated` on the first MCOPY. The vault stays on Paris
+# for deployment portability; only the fork runner needs Cancun.
 [profile.integration]
 no_match_path = ""
 match_path = "test/integration/**"
+evm_version = "cancun"
 
 # CI profile — heavier fuzzing/invariant runs.
 [profile.ci]
