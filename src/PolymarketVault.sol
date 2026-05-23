@@ -14,6 +14,7 @@ import { OrderHashLib } from "./libraries/OrderHashLib.sol";
 import { IExchange } from "./interfaces/IExchange.sol";
 import { ICollateralOnramp } from "./interfaces/ICollateralOnramp.sol";
 import { ICollateralOfframp } from "./interfaces/ICollateralOfframp.sol";
+import { ICtfCollateralAdapter } from "./interfaces/ICtfCollateralAdapter.sol";
 import { ECDSA } from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 /// @title PolymarketVault
@@ -97,6 +98,27 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @dev    On Polygon mainnet: `0x2957922Eb93258b93368531d39fAcCA3B4dC5854`.
     ///         Permissionless `unwrap(asset, to, amount)` per V2 source.
     address public collateralOfframp;
+
+    /// @notice The V2 `CtfCollateralAdapter` address — the contract the vault
+    ///         routes Phase 3 CTF actions (`splitPosition` / `mergePositions` /
+    ///         `redeemPositions`) through under V2. Owner-settable only — the
+    ///         trading key has NO callable path here. `address(0)` means the
+    ///         CTF actions path is not yet configured; each entrypoint reverts
+    ///         `AdapterNotSet` in that state.
+    /// @dev    On Polygon mainnet: `0xADa100874d00e3331D00F2007a9c336a65009718`.
+    ///         The adapter wraps the legacy Gnosis CTF: it pulls PMCT from
+    ///         the vault, unwraps to USDC.e internally, calls the legacy CTF,
+    ///         and ships outcome tokens (standard Gnosis CTF ERC-1155) back
+    ///         to the vault. See §6.3 / §9.3 of `04-V2-DELTA.md`.
+    ///
+    ///         The vault grants this address a max PMCT allowance and an
+    ///         ERC-1155 `setApprovalForAll(true)` on the legacy Gnosis CTF
+    ///         via `setCtfAdapter`. The legacy `conditionalTokens` storage
+    ///         slot is RETAINED (the Gnosis CTF address is unchanged across
+    ///         V1/V2 — `0x4D97DCd97eC945f40cF65F87097ACe5EA0476045`); the
+    ///         adapter is a SECOND integration target alongside the CTF, not
+    ///         a replacement for it.
+    address public ctfAdapter;
 
     /// @notice The Polymarket CTF Exchange the vault routes CLOB orders
     ///         through. Owner-settable only — the trading key can NEVER change
@@ -204,6 +226,12 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @notice Thrown when `wrapCollateral` is called while the underlying
     ///         (`collateral`) is unset — there is no asset to wrap.
     error CollateralNotSet();
+    /// @notice Thrown when `splitPosition` / `mergePositions` / `redeemPositions`
+    ///         is called before the owner has configured the V2
+    ///         `CtfCollateralAdapter` address. Surfaces a typed vault-side
+    ///         error so the missing-wiring failure mode is distinguishable
+    ///         from an opaque inner adapter / CTF revert.
+    error AdapterNotSet();
 
     /// @notice Emitted when the trading key is rotated or revoked (revoke = `newKey` is zero).
     event TradingKeyRotated(address indexed previousKey, address indexed newKey);
@@ -242,6 +270,12 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
     /// @notice Emitted when the owner sets or changes the V2
     ///         `CollateralOfframp` address. Symmetric to `CollateralOnrampSet`.
     event CollateralOfframpSet(address indexed previous, address indexed current);
+    /// @notice Emitted when the owner sets or changes the V2
+    ///         `CtfCollateralAdapter` address. Allowance reconfiguration
+    ///         (PMCT + CTF ERC-1155) is performed in the setter
+    ///         (revoke-then-grant); the event records only the storage
+    ///         transition.
+    event CtfAdapterSet(address indexed previous, address indexed current);
     /// @notice Emitted when the owner wraps `amount` of the underlying
     ///         (`collateral`) into PMCT via the configured `CollateralOnramp`.
     event CollateralWrapped(uint256 amount);
@@ -579,6 +613,61 @@ contract PolymarketVault is Ownable2Step, ERC1155Holder, ReentrancyGuard {
             IERC20(pmct).forceApprove(newOfframp, type(uint256).max);
         }
         emit CollateralOfframpSet(oldOfframp, newOfframp);
+    }
+
+    /// @notice Sets or changes the V2 `CtfCollateralAdapter` address the
+    ///         vault routes Phase 3 CTF actions (`splitPosition` /
+    ///         `mergePositions` / `redeemPositions`) through under V2
+    ///         (owner only).
+    /// @dev    Owner-only configuration — NOT `paused`-gated, NO
+    ///         `nonReentrant`. The trading key has NO callable path here
+    ///         (threat T-03-T7 carried forward — the trading key cannot
+    ///         redirect the CTF actions path to a malicious adapter).
+    ///
+    ///         Allowance management — TWO allowances are reconfigured:
+    ///         (1) PMCT ERC-20 max-approval to the adapter (the adapter
+    ///         pulls PMCT on `splitPosition` and `mergePositions`);
+    ///         (2) CTF ERC-1155 `setApprovalForAll(adapter, true)` on the
+    ///         legacy Gnosis CTF (the adapter pulls outcome tokens on
+    ///         `mergePositions` and `redeemPositions`). Both follow the
+    ///         revoke-then-grant precedent established by `setExchange`:
+    ///         the OLD adapter's allowances are zeroed FIRST so no stale
+    ///         approvals are left to a decommissioned adapter, THEN the new
+    ///         adapter is granted.
+    ///
+    ///         PMCT must be configured first — granting an adapter allowance
+    ///         over `address(0)` PMCT would revert in `forceApprove`. Mirrors
+    ///         the `setExchange` PMCT gate so the missing-config root cause
+    ///         is explicit. The `conditionalTokens` (legacy Gnosis CTF) side
+    ///         is guarded but not required: the CTF approval is deferred when
+    ///         `conditionalTokens` is unset, matching the existing
+    ///         `setExchange` precedent.
+    /// @param  newAdapter The new adapter address. May be `address(0)`,
+    ///                     which clears the integration (and zeroes both old
+    ///                     allowances).
+    function setCtfAdapter(address newAdapter) external onlyOwner {
+        if (newAdapter != address(0) && pmct == address(0)) revert PmctNotSet();
+
+        address oldAdapter = ctfAdapter;
+        // Revoke OLD allowances FIRST — revoke-then-grant precedent.
+        if (oldAdapter != address(0)) {
+            if (pmct != address(0)) {
+                IERC20(pmct).forceApprove(oldAdapter, 0);
+            }
+            if (address(conditionalTokens) != address(0)) {
+                IERC1155(address(conditionalTokens)).setApprovalForAll(oldAdapter, false);
+            }
+        }
+        ctfAdapter = newAdapter;
+        // Grant NEW allowances last — deferred when integrations are unset.
+        if (newAdapter != address(0)) {
+            // PMCT-must-be-set was enforced at function entry — safe to grant.
+            IERC20(pmct).forceApprove(newAdapter, type(uint256).max);
+            if (address(conditionalTokens) != address(0)) {
+                IERC1155(address(conditionalTokens)).setApprovalForAll(newAdapter, true);
+            }
+        }
+        emit CtfAdapterSet(oldAdapter, newAdapter);
     }
 
     /// @notice Wraps `amount` of the configured underlying (`collateral`)
