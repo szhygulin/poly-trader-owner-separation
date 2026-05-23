@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: verifying
-last_updated: "2026-05-23T03:14:29.263Z"
+last_updated: "2026-05-23T12:00:00.000Z"
 last_activity: 2026-05-23
 progress:
   total_phases: 7
@@ -24,9 +24,9 @@ See: .planning/PROJECT.md (updated 2026-05-22)
 
 ## Current Position
 
-Phase: 04 (eip-1271-clob-order-validation) — EXECUTING
-Plan: 3 of 3
-Status: Phase complete — ready for verification
+Phase: 04 (eip-1271-clob-order-validation) — V2 RETROFIT IN PROGRESS
+Plan: V2 retrofit Wave A of C (sequential waves: A=Phase 1 collateral, B=Phase 3 CTF adapter, C=Phase 4 V2 retarget)
+Status: Wave A complete — Waves B/C pending dispatch
 Last activity: 2026-05-23
 
 Progress: [██████████] 100%
@@ -64,6 +64,7 @@ Progress: [██████████] 100%
 | Phase 04 P01 | 5 min | 3 tasks | 4 files |
 | Phase 04 P02 | 12 min | 2 tasks tasks | 4 files files |
 | Phase 04 P03 | 6 min | 3 tasks | 4 files |
+| Phase 04 V2 Wave A | ~30 min | 7 commits | 12 files (5 new, 7 modified) |
 
 ## Accumulated Context
 
@@ -85,6 +86,7 @@ Recent decisions affecting current work:
 - [Phase ?]: [Phase 04]: Phase 04 plan 01: scaffolded EIP-712 primitives (OrderStructs verbatim from cloned Exchange, OrderHashLib pure with no address(this), IExchange minimal four-function surface); type-string parity locked offline by 4 unit tests so a byte-shift trips before Plan 03 Polygon-fork test.
 - [Phase ?]: [Phase 04]: Phase 04 plan 02: isValidSignature 9-step external view (Pitfall 3 staticcall-safe by compiler enforcement), step-5 zero-check before ECDSA.recover (Pitfall 5), setExchange revoke-then-grant scoped allowances (Pitfall 6), setMaxFeeRateBps cap-of-cap at 1000 bps (Exchange MAX_FEE_RATE_BIPS); Phase 5 inserts at step 8.
 - [Phase ?]: Phase 04 plan 03: cancelOrders + incrementNonce defensive passthrough (owner OR trading key, NOT pause-gated); Polygon-fork OrderHashParity test (executor writes, orchestrator runs) closes byte-for-byte side of CLOB-01; WTHD-03 enumeration extended with 4 Phase 4 mutators + new test_NoTradingKeyAssetExfil_Phase4 load-bearing guard.
+- [Phase 04 V2 Retrofit Wave A]: Vault now holds PMCT (V2 trading collateral, 0xC011…2DFB) — setExchange grants Exchange allowance on PMCT (not USDC), reverts PmctNotSet without configured PMCT. Five new owner-only mutators (setPmct, setCollateralOnramp, setCollateralOfframp, wrapCollateral, unwrapCollateral); wrap/unwrap are owner-only because asset-form conversion is a custody decision. WTHD-03 enumeration extended; 122/122 offline tests pass. Order struct / OrderHashLib / cancellation surface unchanged this wave — Wave C handles those.
 
 ### Pending Todos
 
@@ -111,6 +113,6 @@ Items acknowledged and carried forward from previous milestone close:
 
 ## Session Continuity
 
-Last session: 2026-05-23T03:14:23.956Z
-Stopped at: Completed 02-01-PLAN.md
-Resume file: None
+Last session: 2026-05-23T12:00:00.000Z
+Stopped at: Completed V2 retrofit Wave A (Phase 1 collateral retrofit) — Waves B/C pending
+Resume file: .planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md (Wave B = §6.3 + §9.3; Wave C = §1–5, §7, §9.4, §12, §13)
