@@ -27,7 +27,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Market Whitelist** - Owner explicitly whitelists each tradeable market; every trading-key path rejects non-whitelisted markets (completed 2026-05-22)
 - [x] **Phase 3: On-Chain CTF Actions** - Trading key can split/merge/redeem whitelisted positions, value-preserving, funds stay in vault (completed 2026-05-22)
 - [x] **Phase 4: EIP-1271 CLOB Order Validation** - Vault acts as a POLY_1271 maker on CTF Exchange V2 with PMCT collateral and `pauseUser` as the bulk-invalidation primitive; orders validated live against the market whitelist at settlement (completed 2026-05-23, V2 retargeted 2026-05-23)
-- [ ] **Phase 5: Loss Guardrails** - Price band, per-epoch net-USDC cap, and realized-loss circuit breaker bound economic loss with auto-pause
+- [ ] **Phase 5: Settlement-Mechanics Spike** - Fork-trace how V2 matchOrders moves PMCT and outcome tokens to/from the vault; resolves the hook-asymmetry and atomicity unknowns gating the loss-guardrails design (deferred to Phase 5.1)
 - [ ] **Phase 6: Factory & Deployment** - A CREATE2 factory deploys one isolated vault per owner with owner-configurable integration addresses
 - [ ] **Phase 7: Security-Review Preparation** - Invariant tests, fork integration coverage, NatSpec, and threat-model documentation ready for external audit
 
@@ -95,16 +95,15 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] 04-02-PLAN.md — Vault EIP-1271: isValidSignature (9-step view) + setExchange (scoped-allowance) + setMaxFeeRateBps + MockExchange + VaultEip1271/VaultExchangeConfig unit suites
 - [x] 04-03-PLAN.md — cancelOrders/incrementNonce passthrough + Polygon-fork OrderHashParity test + WTHD-03 enumeration extension (4 new mutators)
 
-### Phase 5: Loss Guardrails
-**Goal**: Economic loss from in-whitelist collusion is bounded — every CLOB order is checked against a price band, a per-epoch net-USDC-deployed cap, and a realized-loss circuit breaker that auto-pauses trading.
+### Phase 5: Settlement-Mechanics Spike
+**Goal**: As a fund owner, I want to know how V2 matchOrders settles PMCT and outcome tokens to/from the vault, so that the epoch-cap and realized-loss counters can be designed against verified settlement primitives.
 **Mode:** mvp
 **Depends on**: Phase 4
-**Requirements**: CLOB-03, GRD-01, GRD-02, GRD-03, GRD-04
+**Requirements**: (none — research phase; CLOB-03 and GRD-01..04 move to deferred Phase 5.1)
 **Success Criteria** (what must be TRUE):
-  1. Each CLOB order's implied price (maker/taker amount ratio) is validated against the configured price band inside `isValidSignature`; a test confirms an out-of-band order returns `bytes4(0)`.
-  2. The vault enforces a per-epoch cap on net USDC deployed into trades, with the counter updated via ERC-1155 receiver hooks; a test confirms orders are blocked once the epoch cap is reached.
-  3. The vault tracks cumulative realized USDC loss and auto-pauses trading when it exceeds the owner-set threshold; a test simulating accumulated loss confirms `isValidSignature` returns `bytes4(0)` and all new orders are blocked.
-  4. The owner can configure the price band, fee cap, per-epoch net-USDC cap, and realized-loss threshold, and can reset the circuit breaker to unpause after review; tests confirm each configuration and the reset flow.
+  1. A Polygon-fork test traces a real V2 matchOrders settlement against the vault as POLY_1271 maker, recording: (a) which counterparty calls fire `onERC1155Received` / `onERC1155BatchReceived` on the vault for buys, (b) whether sells produce any vault-side hook given PMCT is ERC-20, (c) atomicity of multi-fill settlement (one tx, N inner calls), (d) the exact `from`/`to`/`amount` arguments the vault sees on each hook.
+  2. A decision document (`05-SPIKE-NOTES.md`) records the trace findings and prescribes: the storage primitive for the per-epoch net-USDC counter, the storage primitive for cumulative realized USDC loss, and any amendments the deferred guardrails phase must apply to its success criteria (especially the worded-as-"ERC-1155 hooks" SC #2).
+  3. No production-code state machinery is added in this phase; any new code lives in `test/integration/` or in planning docs.
 **Plans**: TBD
 
 ### Phase 6: Factory & Deployment
