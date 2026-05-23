@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-last_updated: "2026-05-23T07:49:23.173Z"
-last_activity: 2026-05-23 -- Phase 5 planning complete
+last_updated: "2026-05-23T07:53:41.779Z"
+last_activity: 2026-05-23 -- Phase 05 execution started
 progress:
   total_phases: 7
   completed_phases: 4
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 5 — loss guardrails
+**Current focus:** Phase 05 — settlement-mechanics-spike
 
 ## Current Position
 
-Phase: 5
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-05-23 -- Phase 5 planning complete
+Phase: 05 (settlement-mechanics-spike) — EXECUTING
+Plan: 1 of 2
+Status: Executing Phase 05
+Last activity: 2026-05-23 -- Phase 05 execution started
 
 Progress: [██████████] 100%
 

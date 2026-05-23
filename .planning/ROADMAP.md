@@ -104,8 +104,8 @@ Decimal phases appear between their surrounding integers in numeric order.
   1. A Polygon-fork test traces a real V2 matchOrders settlement against the vault as POLY_1271 maker, recording: (a) which counterparty calls fire `onERC1155Received` / `onERC1155BatchReceived` on the vault for buys, (b) whether sells produce any vault-side hook given PMCT is ERC-20, (c) atomicity of multi-fill settlement (one tx, N inner calls), (d) the exact `from`/`to`/`amount` arguments the vault sees on each hook.
   2. A decision document (`05-SPIKE-NOTES.md`) records the trace findings and prescribes: the storage primitive for the per-epoch net-USDC counter, the storage primitive for cumulative realized USDC loss, and any amendments the deferred guardrails phase must apply to its success criteria (especially the worded-as-"ERC-1155 hooks" SC #2).
   3. No production-code state machinery is added in this phase; any new code lives in `test/integration/` or in planning docs.
-**Plans:** 2 plans
-  - [ ] 05-01-PLAN.md — Settlement-hook trace fork test (test/integration/SettlementHookTrace.t.sol with TracingVault subclass + four canonical tests)
+**Plans:** 1/2 plans executed
+  - [x] 05-01-PLAN.md — Settlement-hook trace fork test (test/integration/SettlementHookTrace.t.sol with TracingVault subclass + four canonical tests)
   - [ ] 05-02-PLAN.md — Spike decision doc (05-SPIKE-NOTES.md) + SC #3 no-prod-code git-diff guard
 
 ### Phase 6: Factory & Deployment
@@ -142,6 +142,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. Market Whitelist | 2/2 | Complete    | 2026-05-22 |
 | 3. On-Chain CTF Actions | 3/3 | Complete    | 2026-05-22 |
 | 4. EIP-1271 CLOB Order Validation | 6/3 | Complete    | 2026-05-23 |
-| 5. Loss Guardrails | 0/TBD | Not started | - |
+| 5. Loss Guardrails | 1/2 | In Progress|  |
 | 6. Factory & Deployment | 0/TBD | Not started | - |
 | 7. Security-Review Preparation | 0/TBD | Not started | - |
