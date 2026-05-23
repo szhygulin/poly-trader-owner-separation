@@ -4,9 +4,11 @@ pragma solidity 0.8.24;
 import { Test } from "forge-std/Test.sol";
 import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 import { PolymarketVault } from "../../src/PolymarketVault.sol";
+import { Order, Side, SignatureType } from "../../src/libraries/OrderStructs.sol";
 import { MockERC20 } from "./mocks/MockERC20.sol";
 import { MockERC1155 } from "./mocks/MockERC1155.sol";
 import { MockConditionalTokens } from "./mocks/MockConditionalTokens.sol";
+import { MockExchange } from "./mocks/MockExchange.sol";
 
 /// @title VaultAccessControlTest
 /// @notice Unit tests for the `PolymarketVault` two-role access-control model
@@ -34,6 +36,7 @@ contract VaultAccessControlTest is Test {
     MockERC20 internal usdc;
     MockERC1155 internal ctf;
     MockConditionalTokens internal conditionalTokens;
+    MockExchange internal mockExchange;
 
     address internal owner = makeAddr("owner");
     address internal tradingKey = makeAddr("tradingKey");
@@ -56,6 +59,7 @@ contract VaultAccessControlTest is Test {
         usdc = new MockERC20();
         ctf = new MockERC1155();
         conditionalTokens = new MockConditionalTokens();
+        mockExchange = new MockExchange();
         vault = new PolymarketVault(owner, tradingKey);
 
         // Configure the CTF integration so `test_NoTradingKeyEntrypoint` can
@@ -69,6 +73,18 @@ contract VaultAccessControlTest is Test {
         vault.setCollateral(address(usdc));
         vm.prank(owner);
         vault.setConditionalTokens(address(conditionalTokens));
+
+        // Phase 4: configure the Exchange integration so the four new Phase 4
+        // mutators (`setExchange`, `setMaxFeeRateBps`, `cancelOrders`,
+        // `incrementNonce`) have a target Exchange to route into. The owner
+        // does both: registers the MockExchange and sets the fee cap. Without
+        // this wiring the trading-key cancellation exercises in
+        // `test_NoTradingKeyEntrypoint` and `test_NoTradingKeyAssetExfil_Phase4`
+        // would revert `ExchangeNotSet` instead of testing the WTHD-03 property.
+        vm.prank(owner);
+        vault.setExchange(address(mockExchange));
+        vm.prank(owner);
+        vault.setMaxFeeRateBps(500);
     }
 
     // --- ACCS-01: the owner and trading-key roles are distinct ---
@@ -227,6 +243,11 @@ contract VaultAccessControlTest is Test {
     ///         | splitPosition(bytes32,uint256)    | onlyTradingKey    | no       |
     ///         | mergePositions(bytes32,uint256)   | onlyTradingKey    | no       |
     ///         | redeemPositions(bytes32)          | tradingKey-or-owner| no      |
+    ///         | setExchange(address)              | onlyOwner         | no       |
+    ///         | setMaxFeeRateBps(uint256)         | onlyOwner         | no       |
+    ///         | cancelOrders(Order[])             | tradingKey-or-owner| no      |
+    ///         | incrementNonce()                  | tradingKey-or-owner| no      |
+    ///         | isValidSignature(bytes32,bytes)   | external view     | no       |
     ///         | onERC1155Received(...)            | receiver-hook     | no       |
     ///         | onERC1155BatchReceived(...)       | receiver-hook     | no       |
     ///
@@ -242,6 +263,28 @@ contract VaultAccessControlTest is Test {
     ///         to `msg.sender` (the vault), so even the trading-key-callable
     ///         entrypoints have no external-recipient path — value only ever
     ///         transforms between USDC and outcome tokens INSIDE the vault.
+    ///
+    ///         Phase 4 added the Polymarket CLOB-side surface: two owner-only
+    ///         config setters (`setExchange`, `setMaxFeeRateBps`), two
+    ///         tradingKey-or-owner cancellation entrypoints (`cancelOrders`,
+    ///         `incrementNonce`), and one EIP-1271 view (`isValidSignature` —
+    ///         compiler-enforced `view`, no state-mutating path). None is
+    ///         generic and none takes a recipient parameter. The two
+    ///         setters are owner-only config admin: the trading key has ZERO
+    ///         callable path to either, so it cannot point the vault at a
+    ///         hostile Exchange (T-04-09 / T-04-07: a swapped-out Exchange's
+    ///         allowances are revoked first via the `setExchange`
+    ///         revoke-then-grant precedent — closing the allowance-hijack
+    ///         vector even if the owner is later compromised). `cancelOrders`
+    ///         and `incrementNonce` are tradingKey-or-owner because
+    ///         cancellation is purely DEFENSIVE: the `Order` struct has no
+    ///         recipient field, and the Exchange's `_cancelOrder` (verified
+    ///         /tmp/poly-research/ctf-exchange/src/exchange/mixins/Trading.sol
+    ///         line 55) is metadata-only — no token transfers, so even the
+    ///         trading-key path cannot exfiltrate value. `isValidSignature`
+    ///         is `external view`: the EVM staticcall context forbids
+    ///         state writes (Pitfall 3 of 04-RESEARCH), so it cannot move
+    ///         assets by construction.
     ///
     ///         NONE is generic (no `execute(address,bytes)`, no multicall, no
     ///         delegatecall, no `approve`, no `setApprovalForAll`). The three
@@ -441,5 +484,176 @@ contract VaultAccessControlTest is Test {
         // CTF entrypoints share this structural property: none can name an
         // external recipient, so no trading-key call has an external-asset-
         // movement path even when it succeeds.
+
+        // Phase 4 owner-only config setters — the trading key cannot rewire
+        // the Exchange address or the fee cap. `setExchange(attacker)` would
+        // be the highest-impact attack if it were trading-key-callable
+        // (a chosen-Exchange allowance hijack); `OwnableUnauthorizedAccount`
+        // closes it structurally.
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setExchange(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(notOwner);
+        vault.setMaxFeeRateBps(2000);
+
+        // Phase 4 cancellation entrypoints — the trading key IS authorized,
+        // so the assertion shifts from "reverts" to "succeeds AND moves no
+        // value". `cancelOrders` and `incrementNonce` both route to the
+        // configured MockExchange with the vault as `msg.sender` (the
+        // Exchange's invariant `msg.sender == order.maker`); both functions
+        // are metadata-only on the Exchange side, no token transfers.
+        Order[] memory orders = new Order[](1);
+        orders[0] = Order({
+            salt: 1,
+            maker: address(vault),
+            signer: address(vault),
+            taker: address(0),
+            tokenId: 0xdeadbeef,
+            makerAmount: 1,
+            takerAmount: 1,
+            expiration: 0,
+            nonce: 0,
+            feeRateBps: 100,
+            side: Side.BUY,
+            signatureType: SignatureType.POLY_1271,
+            signature: ""
+        });
+
+        uint256 cancelCountBefore = mockExchange.cancelOrdersCount();
+        uint256 incrementCountBefore = mockExchange.incrementNonceCount();
+
+        vm.prank(tradingKey);
+        vault.cancelOrders(orders);
+        assertEq(mockExchange.cancelOrdersCount(), cancelCountBefore + 1, "tradingKey cancelOrders not recorded");
+        assertEq(
+            mockExchange.cancelOrderSenders(mockExchange.cancelOrderSendersLength() - 1),
+            address(vault),
+            "Exchange did not see the vault as msg.sender for tradingKey-cancelOrders"
+        );
+
+        vm.prank(tradingKey);
+        vault.incrementNonce();
+        assertEq(
+            mockExchange.incrementNonceCount(), incrementCountBefore + 1, "tradingKey incrementNonce not recorded"
+        );
+        assertEq(
+            mockExchange.incrementNonceSenders(mockExchange.incrementNonceCount() - 1),
+            address(vault),
+            "Exchange did not see the vault as msg.sender for tradingKey-incrementNonce"
+        );
+
+        // After all Phase 4 trading-key calls, the vault's balances are
+        // unchanged and the attacker has received NOTHING — cancellation
+        // and nonce-increment are structurally non-asset-moving.
+        assertEq(
+            usdc.balanceOf(address(vault)), ERC20_AMOUNT, "Phase 4 tradingKey call moved ERC-20 out of the vault"
+        );
+        assertEq(
+            ctf.balanceOf(address(vault), CTF_ID),
+            CTF_AMOUNT,
+            "Phase 4 tradingKey call moved ERC-1155 out of the vault"
+        );
+        assertEq(usdc.balanceOf(attacker), 0, "Phase 4 tradingKey call leaked ERC-20 to attacker");
+        assertEq(ctf.balanceOf(attacker, CTF_ID), 0, "Phase 4 tradingKey call leaked ERC-1155 to attacker");
+    }
+
+    /// @notice WTHD-03 / Phase 4 — none of the FOUR new Phase 4 mutators
+    ///         (`setExchange`, `setMaxFeeRateBps`, `cancelOrders`,
+    ///         `incrementNonce`) has an asset-exfiltration path under any
+    ///         caller — neither the trading key (the design-authorised
+    ///         caller for cancellation) nor an arbitrary attacker can move
+    ///         value externally. The load-bearing assertion: the vault's
+    ///         USDC and outcome-token balances are EXACTLY equal before and
+    ///         after each successful trading-key call, AND the attacker's
+    ///         balances stay at zero across every revert path.
+    /// @dev    Per-mutator coverage:
+    ///         - `setExchange` / `setMaxFeeRateBps` (owner-only): trading key
+    ///           and attacker both revert `OwnableUnauthorizedAccount`. The
+    ///           trading key has ZERO callable path to either (T-04-09).
+    ///         - `cancelOrders` / `incrementNonce` (tradingKey-or-owner):
+    ///           trading key succeeds, balances unchanged. Attacker reverts
+    ///           `NotTradingKeyOrOwner` (the Phase 3 / Phase 4 inline gate).
+    function test_NoTradingKeyAssetExfil_Phase4() public {
+        usdc.mint(address(vault), ERC20_AMOUNT);
+        ctf.mint(address(vault), CTF_ID, CTF_AMOUNT);
+
+        uint256 vaultUsdcBefore = usdc.balanceOf(address(vault));
+        uint256 vaultCtfBefore = ctf.balanceOf(address(vault), CTF_ID);
+        uint256 attackerUsdcBefore = usdc.balanceOf(attacker);
+        uint256 attackerCtfBefore = ctf.balanceOf(attacker, CTF_ID);
+
+        bytes memory tkNotOwner = abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, tradingKey);
+        bytes memory attackerNotOwner =
+            abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, attacker);
+
+        // --- setExchange / setMaxFeeRateBps — owner-only ---
+
+        vm.prank(tradingKey);
+        vm.expectRevert(tkNotOwner);
+        vault.setExchange(attacker);
+
+        vm.prank(tradingKey);
+        vm.expectRevert(tkNotOwner);
+        vault.setMaxFeeRateBps(2000);
+
+        vm.prank(attacker);
+        vm.expectRevert(attackerNotOwner);
+        vault.setExchange(attacker);
+
+        vm.prank(attacker);
+        vm.expectRevert(attackerNotOwner);
+        vault.setMaxFeeRateBps(2000);
+
+        // --- cancelOrders / incrementNonce — tradingKey-or-owner ---
+
+        Order[] memory orders = new Order[](1);
+        orders[0] = Order({
+            salt: 7777,
+            maker: address(vault),
+            signer: address(vault),
+            taker: address(0),
+            tokenId: 1234,
+            makerAmount: 1,
+            takerAmount: 1,
+            expiration: 0,
+            nonce: 0,
+            feeRateBps: 100,
+            side: Side.SELL,
+            signatureType: SignatureType.POLY_1271,
+            signature: ""
+        });
+
+        // Attacker reverts on both — the new typed inline-gate error path.
+        vm.prank(attacker);
+        vm.expectRevert(PolymarketVault.NotTradingKeyOrOwner.selector);
+        vault.cancelOrders(orders);
+
+        vm.prank(attacker);
+        vm.expectRevert(PolymarketVault.NotTradingKeyOrOwner.selector);
+        vault.incrementNonce();
+
+        // Trading key succeeds — and moves no value.
+        vm.prank(tradingKey);
+        vault.cancelOrders(orders);
+        vm.prank(tradingKey);
+        vault.incrementNonce();
+
+        // --- Asset-conservation invariant: NO value left the vault, NO
+        //     value reached the attacker, across all four Phase 4 mutators
+        //     under all callers. The structural WTHD-03 guarantee. ---
+        assertEq(usdc.balanceOf(address(vault)), vaultUsdcBefore, "Phase 4 mutator drained ERC-20 from the vault");
+        assertEq(
+            ctf.balanceOf(address(vault), CTF_ID),
+            vaultCtfBefore,
+            "Phase 4 mutator drained ERC-1155 from the vault"
+        );
+        assertEq(usdc.balanceOf(attacker), attackerUsdcBefore, "Phase 4 mutator leaked ERC-20 to attacker");
+        assertEq(
+            ctf.balanceOf(attacker, CTF_ID), attackerCtfBefore, "Phase 4 mutator leaked ERC-1155 to attacker"
+        );
+        assertEq(vaultUsdcBefore, ERC20_AMOUNT, "test fixture USDC seed mismatch");
+        assertEq(vaultCtfBefore, CTF_AMOUNT, "test fixture CTF seed mismatch");
     }
 }
