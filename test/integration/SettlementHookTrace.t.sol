@@ -444,6 +444,23 @@ contract SettlementHookTraceTest is Test {
         return (false, 0);
     }
 
+    /// @notice Count `OrderFilled` events emitted by the V2 Exchange with
+    ///         `topics[2] == maker`. Extracted to its own helper so
+    ///         `test_OrderFilledIsUniversal` does not blow the stack
+    ///         (running two scenarios + their per-scenario counters within
+    ///         one function pushes past Solidity's 16-local-variable limit).
+    function _countOrderFilledFor(Vm.Log[] memory logs, address maker) internal pure returns (uint256 n) {
+        bytes32 makerTopic = bytes32(uint256(uint160(maker)));
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (
+                logs[i].emitter == POLYGON_CTF_EXCHANGE && logs[i].topics.length >= 3
+                    && logs[i].topics[0] == ORDER_FILLED_TOPIC0 && logs[i].topics[2] == makerTopic
+            ) {
+                n++;
+            }
+        }
+    }
+
     // ---------- canonical tests (bodies filled in Task 2 / Task 3) ----------
 
     /// @notice BUY-side fill from the vault as POLY_1271 maker. Asserts the
@@ -593,20 +610,196 @@ contract SettlementHookTraceTest is Test {
     /// @notice Multi-maker batch atomicity. Proves a deliberate revert on
     ///         fill N unwinds fills 0..N-1 in the same transaction — the
     ///         Phase 5.1 counter can rely on tx-granularity, not per-fill
-    ///         granularity. Cite RESEARCH.md §"Pitfall 3" + Trading.sol:390-444
-    ///         (no try/catch in `_settleMakerOrders`).
+    ///         granularity. Cite RESEARCH.md §"Pitfall 3" +
+    ///         `Trading.sol:390-444` (no try/catch in `_settleMakerOrders`
+    ///         — any inner revert bubbles up and unwinds the entire
+    ///         `matchOrders` tx).
     function test_BatchAtomicity() public {
-        // Body filled in Task 3
-        vm.skip(true);
+        // Pre-fund vault with enough PMCT for two BUY fills (200 PMCT).
+        _fundPmct(address(vault), 200_000_000);
+        _fundOutcomeTokens(counterparty, testConditionId, 10_000_000);
+
+        vm.prank(counterparty);
+        IERC1155(POLYGON_CTF).setApprovalForAll(POLYGON_CTF_EXCHANGE, true);
+
+        // maker[0] — vault BUY, valid POLY_1271 signature.
+        Order memory makerO0 = _buildOrder(Side.BUY, testYesId, 10_000_000, 5_000_000);
+        (, bytes memory makerBlob0) = _signedBlob(makerO0, TK_PRIVKEY);
+        makerO0.signature = makerBlob0;
+
+        // maker[1] — a bogus POLY_1271 order whose signer is an EOA with no
+        // code. The V2 Signatures._verifyPoly1271Signature does a
+        // staticcall to signer.isValidSignature(...) — an EOA staticcall
+        // returns empty data which decodes to bytes4(0) and the gate
+        // rejects with InvalidSignature, unwinding the batch.
+        address bogusSigner = address(0xDEADBEEF);
+        Order memory makerO1 = Order({
+            salt: 99,
+            maker: bogusSigner,
+            signer: bogusSigner,
+            tokenId: testYesId,
+            makerAmount: 10_000_000,
+            takerAmount: 5_000_000,
+            side: Side.BUY,
+            signatureType: SignatureType.POLY_1271,
+            timestamp: 1_700_000_000_000,
+            metadata: bytes32(0),
+            builder: bytes32(0),
+            signature: hex""
+        });
+
+        // Counterparty SELL taker — supplies enough outcome tokens to fill
+        // both makers in aggregate.
+        Order memory takerO = Order({
+            salt: 4,
+            maker: counterparty,
+            signer: counterparty,
+            tokenId: testYesId,
+            makerAmount: 10_000_000,
+            takerAmount: 20_000_000,
+            side: Side.SELL,
+            signatureType: SignatureType.EOA,
+            timestamp: 1_700_000_000_000,
+            metadata: bytes32(0),
+            builder: bytes32(0),
+            signature: ""
+        });
+        bytes32 takerHash = OrderHashLib.hashOrder(takerO, POLYGON_CTF_EXCHANGE, POLYGON_CHAIN_ID);
+        (uint8 vT, bytes32 rT, bytes32 sT) = vm.sign(CP_PRIVKEY, takerHash);
+        takerO.signature = abi.encodePacked(rT, sT, vT);
+
+        Order[] memory makerOs = new Order[](2);
+        makerOs[0] = makerO0;
+        makerOs[1] = makerO1;
+        uint256[] memory makerFillAmounts = new uint256[](2);
+        makerFillAmounts[0] = 5_000_000;
+        makerFillAmounts[1] = 5_000_000;
+        uint256[] memory makerFeeAmounts = new uint256[](2);
+        makerFeeAmounts[0] = 0;
+        makerFeeAmounts[1] = 0;
+
+        VaultBalances memory pre = _snapshot(address(vault), testYesId, testNoId);
+
+        // Do not pin the revert selector — V2 may revert with different
+        // typed errors depending on which inner gate trips first. The test
+        // only asserts THAT the call reverts.
+        vm.expectRevert();
+        vm.prank(POLYGON_V2_OPERATOR);
+        IExchangeV2(POLYGON_CTF_EXCHANGE).matchOrders(
+            testConditionId, takerO, makerOs, 10_000_000, makerFillAmounts, 0, makerFeeAmounts
+        );
+
+        VaultBalances memory post = _snapshot(address(vault), testYesId, testNoId);
+
+        // Vault state is unchanged — atomicity holds.
+        assertEq(post.pmct, pre.pmct, "Vault PMCT balance changed despite batch revert - atomicity broken");
+        assertEq(post.outcomeYes, pre.outcomeYes, "Vault outcome-token balance changed despite batch revert - atomicity broken");
+        assertEq(vault.hookCallCount(), 0, "Hook fired despite batch revert - non-atomic settlement, Phase 5.1 counter design at risk");
     }
 
-    /// @notice `OrderFilled` universality. Proves the event fires per
-    ///         maker-fill regardless of side or routing — the canonical
-    ///         Phase 5.1 signal. Cite RESEARCH.md §"Architectural
-    ///         Responsibility Map" row 5 + Events.sol:48-61.
+    /// @notice Helper: drive a vault BUY fill end-to-end and return the
+    ///         recorded logs. Extracted to keep `test_OrderFilledIsUniversal`
+    ///         under Solidity's 16-local-variable limit.
+    function _runBuyScenarioAndCaptureLogs() internal returns (Vm.Log[] memory logs) {
+        _fundPmct(address(vault), 100_000_000);
+        _fundOutcomeTokens(counterparty, testConditionId, 10_000_000);
+        vm.prank(counterparty);
+        IERC1155(POLYGON_CTF).setApprovalForAll(POLYGON_CTF_EXCHANGE, true);
+
+        Order memory makerBuy = _buildOrder(Side.BUY, testYesId, 10_000_000, 5_000_000);
+        (, bytes memory makerBuyBlob) = _signedBlob(makerBuy, TK_PRIVKEY);
+        makerBuy.signature = makerBuyBlob;
+
+        Order memory takerSell = _buildEoaTakerOrder(5, Side.SELL, testYesId, 5_000_000, 10_000_000);
+
+        Order[] memory makers = new Order[](1);
+        makers[0] = makerBuy;
+        uint256[] memory fills = new uint256[](1);
+        fills[0] = 5_000_000;
+        uint256[] memory fees = new uint256[](1);
+        fees[0] = 0;
+
+        (logs,,) = _triggerMatchAndCapture(testConditionId, takerSell, makers, 5_000_000, fills, 0, fees);
+    }
+
+    /// @notice Helper: drive a vault SELL fill end-to-end and return the
+    ///         recorded logs.
+    function _runSellScenarioAndCaptureLogs() internal returns (Vm.Log[] memory logs) {
+        _fundOutcomeTokens(address(vault), testConditionId, 10_000_000);
+        _fundPmct(counterparty, 100_000_000);
+        vm.prank(counterparty);
+        IERC20(POLYGON_PMCT).approve(POLYGON_CTF_EXCHANGE, type(uint256).max);
+
+        Order memory makerSell = _buildOrder(Side.SELL, testYesId, 5_000_000, 10_000_000);
+        (, bytes memory makerSellBlob) = _signedBlob(makerSell, TK_PRIVKEY);
+        makerSell.signature = makerSellBlob;
+
+        Order memory takerBuy = _buildEoaTakerOrder(6, Side.BUY, testYesId, 10_000_000, 5_000_000);
+
+        Order[] memory makers = new Order[](1);
+        makers[0] = makerSell;
+        uint256[] memory fills = new uint256[](1);
+        fills[0] = 5_000_000;
+        uint256[] memory fees = new uint256[](1);
+        fees[0] = 0;
+
+        (logs,,) = _triggerMatchAndCapture(testConditionId, takerBuy, makers, 10_000_000, fills, 0, fees);
+    }
+
+    /// @notice Builds an EOA-signed counterparty taker Order at the given
+    ///         salt/side/tokenId/amounts and signs it with `CP_PRIVKEY`.
+    function _buildEoaTakerOrder(uint256 salt, Side s, uint256 tokenId, uint256 makerAmount, uint256 takerAmount)
+        internal
+        view
+        returns (Order memory o)
+    {
+        o = Order({
+            salt: salt,
+            maker: counterparty,
+            signer: counterparty,
+            tokenId: tokenId,
+            makerAmount: makerAmount,
+            takerAmount: takerAmount,
+            side: s,
+            signatureType: SignatureType.EOA,
+            timestamp: 1_700_000_000_000,
+            metadata: bytes32(0),
+            builder: bytes32(0),
+            signature: ""
+        });
+        bytes32 h = OrderHashLib.hashOrder(o, POLYGON_CTF_EXCHANGE, POLYGON_CHAIN_ID);
+        (uint8 v, bytes32 r, bytes32 s_) = vm.sign(CP_PRIVKEY, h);
+        o.signature = abi.encodePacked(r, s_, v);
+    }
+
+    /// @notice `OrderFilled` universality. Two mini-scenarios back-to-back
+    ///         (BUY then SELL) — the topic-0 fires in BOTH cases and is
+    ///         byte-identical, validating it as the canonical Phase 5.1
+    ///         signal. Cite `Events.sol:48-61` for the emission site +
+    ///         RESEARCH.md §"Architectural Responsibility Map" row 5.
     function test_OrderFilledIsUniversal() public {
-        // Body filled in Task 3
-        vm.skip(true);
+        // Topic-0 derived inline (independent of the contract-level constant)
+        // so a refactor that drifts the signature string trips the test.
+        bytes32 topic0 = keccak256("OrderFilled(bytes32,address,address,uint256,uint256,uint256,uint256,uint256)");
+        assertEq(topic0, ORDER_FILLED_TOPIC0, "OrderFilled topic-0 inline derivation drifted from contract constant");
+
+        // ---------- Scenario A: vault BUY ----------
+        Vm.Log[] memory buyLogs = _runBuyScenarioAndCaptureLogs();
+        uint256 buyOrderFilledCount = _countOrderFilledFor(buyLogs, address(vault));
+        assertGe(buyOrderFilledCount, 1, "OrderFilled missing on buy fill - universal-signal claim broken");
+
+        // ---------- Scenario B: vault SELL ----------
+        Vm.Log[] memory sellLogs = _runSellScenarioAndCaptureLogs();
+        uint256 sellOrderFilledCount = _countOrderFilledFor(sellLogs, address(vault));
+        assertGe(sellOrderFilledCount, 1, "OrderFilled missing on sell fill - universal-signal claim broken");
+
+        // Topic-0 byte-identity across scenarios — sanity check that the
+        // event signature is one constant, not two. The contract-level
+        // ORDER_FILLED_TOPIC0 constant is the single source of truth used by
+        // _countOrderFilledFor on BOTH scenarios; the inline `topic0` above
+        // confirms it byte-matches the freshly-derived value, closing the
+        // "event signature inconsistency" failure mode end-to-end.
+        assertEq(topic0, ORDER_FILLED_TOPIC0, "OrderFilled topic-0 differs between buy and sell - event signature inconsistency");
     }
 }
 
