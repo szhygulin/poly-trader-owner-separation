@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: executing
-last_updated: "2026-05-23T08:22:28.819Z"
-last_activity: 2026-05-23 -- Completed quick task 260523-r29 -- V2-retrofit doc-drift cleanup (fee cap removal, USDC->PMCT, REGR-01 retirement)
+status: completed
+stopped_at: Completed V2 retrofit Wave C (Phase 4 V2 retarget) — Phase 4 ready for verification; orchestrator must run the fork parity test against V2
+last_updated: "2026-05-23T18:08:19.684Z"
+last_activity: 2026-05-23 -- Phase 05.1 marked complete
 progress:
-  total_phases: 7
+  total_phases: 8
   completed_phases: 5
-  total_plans: 13
-  completed_plans: 16
-  percent: 71
+  total_plans: 17
+  completed_plans: 19
+  percent: 63
 ---
 
 # Project State
@@ -20,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-05-22)
 
 **Core value:** The trading key can trade but can never withdraw funds or leak value to an attacker — the separation is a structural on-chain guarantee.
-**Current focus:** Phase 05 — settlement-mechanics-spike
+**Current focus:** Phase 05.1 — loss-guardrails
 
 ## Current Position
 
-Phase: 05 (settlement-mechanics-spike) — EXECUTING
-Plan: 2 of 2
-Status: Ready to execute
-Last activity: 2026-05-23 -- Completed quick task 260523-r29: V2-retrofit doc-drift cleanup (fee cap removal, USDC->PMCT, REGR-01 retirement)
+Phase: 05.1 — COMPLETE
+Plan: 1 of 3
+Status: Phase 05.1 complete
+Last activity: 2026-05-23 -- Phase 05.1 marked complete
 
 Progress: [██████████] 100%
 
