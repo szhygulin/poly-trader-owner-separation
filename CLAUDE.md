@@ -22,7 +22,7 @@ guarantee — not a policy, not a trusted off-chain component.
 - **Dependency**: contract-wallet (`POLY_1271`) CLOB trading requires Polymarket's V2 CLOB API and a "deposit wallet" onboarding flow — must be probed against the live API
 - **Environment**: subagent web access is denied in this environment; domain research was performed by the orchestrator directly against cloned Polymarket source
 - **Trader profile**: active but not HFT (hundreds-to-thousands of orders/day, frequent re-pricing) — favors live validation over per-batch on-chain registration
-- **Trading collateral (V2)**: **PMCT** (`0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB`) — the vault holds and approves PMCT to the V2 Exchange; USDC.e (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`) is the wrap input, converted via the V2 `CollateralOnramp` (`0x93070a847efEf7F70739046A929D47a521F5B8ee`) and `CollateralOfframp` (`0x2957922Eb93258b93368531d39fAcCA3B4dC5854`). See §6 of `.planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md`.
+- **Trading collateral (V2)**: **PMCT** (`0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB`) — the vault holds and approves PMCT to the V2 Exchange; USDC.e (`0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174`) is the wrap input, converted via the V2 `CollateralOnramp` (`0x93070a847efEf7F70739046A929D47a521F5B8ee`) and `CollateralOfframp` (`0x2957922Eb93258b93368531d39fAcCA3B4dC5854`).
 <!-- GSD:project-end -->
 
 <!-- GSD:stack-start source:research/STACK.md -->
@@ -160,7 +160,7 @@ Do not make direct repo edits outside a GSD workflow unless the user explicitly 
 
 **Reference source:** the cloned Polymarket contracts are at `/tmp/poly-research/`:
 - `ctf-exchange-v2/` — **authoritative for Phase 4+ and the V2 retrofit** (V2 mainnet `0xE111180000d2663C0091e4f400237545B87B996B`, Quantstamp + Cantina audited March 2026). Includes `src/collateral/CollateralToken.sol`, `CollateralOnramp.sol`, `CollateralOfframp.sol` (PMCT wrap/unwrap surface).
-- `ctf-exchange/` — V1, archived; reference only for the V1→V2 delta in `.planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md`.
+- `ctf-exchange/` — V1, archived; reference only for the V1→V2 delta.
 - `neg-risk-ctf-adapter/`, `uma-ctf-adapter/` — supporting reference for V2 features.
 
 Use these via Read/Grep as the authoritative reference for the `Order` struct, EIP-712 domain, signature validation, fees, addresses, and the V2 collateral wrap/unwrap surface — do not fetch from the network.

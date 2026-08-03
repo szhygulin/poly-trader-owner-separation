@@ -69,9 +69,7 @@ documents the threat model.
 The initial build targeted the archived V1 CTF Exchange. A retarget to
 [CTF Exchange V2](https://github.com/Polymarket/ctf-exchange-v2) is in progress —
 V2 supports `POLY_1271` natively, uses a wrapped collateral token (PMCT) instead of
-raw USDC, and replaces per-order cancellation with `pauseUser()`. See
-`.planning/phases/04-eip-1271-clob-order-validation/04-V2-DELTA.md` for the
-field-by-field delta.
+raw USDC, and replaces per-order cancellation with `pauseUser()`.
 
 **This code has not been audited. Do not use with real funds.**
 
@@ -121,7 +119,6 @@ test/
   unit/                         offline unit + fuzz tests (default profile)
   invariant/                    offline invariant tests (default profile)
   integration/                  Polygon-fork tests (integration profile, RPC required)
-.planning/                      planning artifacts (specs, phase plans, summaries)
 lib/                            vendored dependencies (forge-std, OZ v5, solady)
 ```
 

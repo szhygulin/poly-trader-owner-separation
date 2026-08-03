@@ -49,9 +49,8 @@ live `CTFExchange.hashOrder`). Then Phases 5 → 6 → 7 complete the milestone.
 Subagents in this environment have **no network access** — they cannot run
 `forge install`, fork tests, `git clone`, or any HTTP request. The Foundry
 project + deps (forge-std, OZ v5.1.0, solady) are already vendored in `lib/`;
-solc 0.8.24 is cached. `workflow.use_worktrees = false` in `.planning/config.json`
-forces executors to run sequentially on the main tree so the submodules in
-`lib/` are reachable.
+solc 0.8.24 is cached. Executors run sequentially on the main tree so the
+submodules in `lib/` are reachable.
 
 `workflow.skip_discuss = true` keeps the autonomous run from stopping for
 per-phase discuss tables — per-phase `CONTEXT.md` files are orchestrator-authored
